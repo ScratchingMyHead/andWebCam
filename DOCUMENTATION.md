@@ -111,18 +111,21 @@ or port forwarding are needed and the camera works behind CGNAT. However, this
 requires an external Apache server, so forwarding a port to the phone is
 preferable if that option is available.
 
-Apache on the public host terminates TLS for a wildcard subdomain and forwards
-requests to a small relay daemon on loopback. The relay asks the phone to replay
-each request against the phone's own local web server and streams the response
-back. The whole UI is available remotely, not just the video. Apache is used
-in the example setup, but nginx works too with the equivalent proxy rules in
-the relay's README.
+Apache on the public host terminates TLS and forwards requests to a small relay
+daemon on loopback. The relay asks the phone to replay each request against the
+phone's own local web server and streams the response back. The whole UI is
+available remotely, not just the video. Apache is used in the example setup, but
+nginx works too with the equivalent proxy rules in the relay's README.
 
-Each camera has its own hostname: `cam2.yourhost.com` maps to camera ID `cam2`,
-and a single wildcard Apache vhost serves all cameras. When the phone is
-offline the relay serves a short "Camera offline" page with a five-second
-refresh. While the proxy is enabled the camera stays open; no data is sent
-until a browser connects through it.
+Each camera has its own DNS record and its own name in the Apache vhost:
+`cam2.yourhost.com` maps to camera ID `cam2`. Do not use a wildcard DNS record or
+a `*.yourhost.com` `ServerAlias`: Apache matches vhosts in config order and does
+not prefer an exact name over an earlier wildcard, so a wildcard camera vhost
+would capture `mail`, `www` and every other hostname under the domain. The TLS
+certificate may still be a wildcard; only the DNS records and vhost names need to
+be explicit. When the phone is offline the relay serves a short "Camera offline"
+page with a five-second refresh. While the proxy is enabled the camera stays
+open; no data is sent until a browser connects through it.
 
 The relay lives in `tools/camrelay` in the source tree and has its own README
 covering the Apache configuration, the systemd unit and the wire protocol. The

@@ -1,8 +1,8 @@
 # camrelay
 
 The public side of andWebCam's outbound proxy. A phone behind CGNAT opens an
-**outbound WSS connection** to Apache; Apache proxies a wildcard subdomain to
-this daemon on `127.0.0.1:18080`. Every browser request for that subdomain is
+**outbound WSS connection** to Apache; Apache proxies that camera's hostname to
+this daemon on `127.0.0.1:18080`. Every browser request for that hostname is
 sent down the phone's control socket, replayed against the phone's own HTTPS
 server, and streamed back. The result is the complete web UI — settings,
 recordings, logs and video — reachable remotely without opening any inbound
@@ -44,16 +44,30 @@ before proxying anything for that camera.
 
 ## Reverse proxy
 
-A wildcard DNS record such as `*.yourhost.com` must point at the server, and the
-TLS certificate must cover it. A single wildcard server block serves every
-camera. Both Apache and nginx work; the daemon itself is unchanged.
+Each camera needs its own DNS record pointing at the server and its own name in
+the server block. Do **not** use a wildcard DNS record or a `*.yourhost.com`
+vhost alias.
+
+The reason is easy to get wrong: Apache picks the first vhost whose `ServerName`
+or `ServerAlias` matches the `Host` header, in config order, and an exact name
+does **not** take precedence over an earlier wildcard alias. One
+`ServerAlias *.yourhost.com` therefore captures every hostname under the domain
+— `mail`, `www`, a VPN, names not invented yet — as soon as that vhost is loaded
+before them. That is exactly how a camera proxy takes over a mail server. nginx
+has the same hazard with `server_name *.yourhost.com`.
+
+A wildcard TLS certificate is fine and usually convenient: `*.yourhost.com`
+covers every camera name. It is the DNS records and vhost names that must be
+explicit.
+
+Both Apache and nginx work; the daemon itself is unchanged.
 
 ### Apache
 
 ```
 <VirtualHost *:443>
-    ServerName cam.yourhost.com
-    ServerAlias *.yourhost.com
+    ServerName cam2.yourhost.com
+    # One ServerAlias per additional camera. Never *.yourhost.com.
 
     SSLEngine on
     Include /etc/letsencrypt/options-ssl-apache.conf
@@ -70,8 +84,8 @@ camera. Both Apache and nginx work; the daemon itself is unchanged.
 ```
 
 `ProxyPreserveHost On` is essential: `cam2.yourhost.com` becomes camera ID
-`cam2`. Exact vhosts (`yourhost.com`, `www`, `mail`) take precedence over the
-wildcard, so the existing site is unaffected.
+`cam2`. Adding a camera means one DNS record and one name in this block; there
+is no wildcard to widen.
 
 The daemon refuses to listen on anything except loopback.
 
@@ -88,7 +102,8 @@ map $http_upgrade $connection_upgrade {
 }
 server {
     listen 443 ssl;
-    server_name cam.yourhost.com *.yourhost.com;
+    server_name cam2.yourhost.com;
+    # One name per additional camera. Never *.yourhost.com.
     ssl_certificate     /etc/letsencrypt/live/yourhost-wildcard/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/yourhost-wildcard/privkey.pem;
 

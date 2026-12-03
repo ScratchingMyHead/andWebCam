@@ -1,6 +1,6 @@
 // Command camrelay lets an andWebCam phone behind CGNAT serve its whole web UI
-// through an outbound HTTPS connection. Apache terminates TLS for a wildcard
-// subdomain and proxies each camera to this daemon on loopback; the phone opens
+// through an outbound HTTPS connection. Apache terminates TLS for the camera's
+// hostname and proxies it to this daemon on loopback; the phone opens
 // a control WebSocket and, for each browser request, a short-lived request
 // WebSocket whose bytes are relayed to the phone's own HTTPS server.
 package main
