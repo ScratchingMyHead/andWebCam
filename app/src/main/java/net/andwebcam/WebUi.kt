@@ -1302,7 +1302,12 @@ function applyPane() {
       previewActive = false;
       post('/api/motion/preview', { on: false });
     }
+    // Nothing about the motion pane's last poll belongs on the main view:
+    // leaving the boxes behind would show them frozen over the video.
+    motionData = null;
+    motionDbgKey = -1;
     el('zones').classList.add('hidden');
+    el('zones').innerHTML = '';
     if (drawing) { drawing = null; updateDrawUi(); }
   }
   updatePan();
@@ -2018,6 +2023,15 @@ function placeZones() {
   return true;
 }
 
+// The overlay belongs to the motion pane. The stream's load event fires for
+// every frame in some browsers, and the window resize handler also calls in,
+// so a draw after the pane has closed would put stale zones back over the
+// main view - and every status poll closing the pane again would make them
+// blink. Every path through drawZones therefore has to check the pane.
+function motionPaneOpen() {
+  return !!(window.S && window.S.admin) && pane === 'motion';
+}
+
 // Opening the pane changes the video's layout, so the first measurement is
 // often the old size. Keep the SVG hidden until two consecutive frames have
 // placed it at the settled size instead of showing a flash of wrong zones.
@@ -2026,11 +2040,13 @@ function revealOverlay() {
   if (!s.classList.contains('hidden')) { placeZones(); return; }
   var tries = 0;
   function step() {
+    if (!motionPaneOpen()) { return; }
     if (!placeZones()) {
       if (++tries < 20) { requestAnimationFrame(step); }
       return;
     }
     requestAnimationFrame(function() {
+      if (!motionPaneOpen()) { return; }
       placeZones();
       s.classList.remove('hidden');
     });
@@ -2046,6 +2062,11 @@ function centroidOf(points) {
 
 function drawZones() {
   var s = el('zones');
+  if (!motionPaneOpen()) {
+    if (!s.classList.contains('hidden')) { s.classList.add('hidden'); }
+    if (s.firstChild) { s.innerHTML = ''; }
+    return;
+  }
   var zones = (motionData || {}).zones || [];
   var boxes = (motionData || {}).boxes || [];
   if (!zones.length && !boxes.length && !drawing) {
