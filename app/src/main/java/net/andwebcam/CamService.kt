@@ -51,6 +51,17 @@ class CamService : Service(), HttpServer.Host {
         /** How often to wake up and make sure the network is still there. */
         private const val MAINTENANCE_MS = 5 * 60_000L
 
+        /**
+         * Levels at which the power guard changes its mind. Motion and the
+         * radio are given up before the phone goes flat at a remote site:
+         * uploads stop under 20% on their own, detection moves inside the
+         * zones under 30%, and monitoring stops under 10% and comes back at
+         * 20% so a level sitting on the threshold cannot flap the camera.
+         */
+        private const val BATTERY_ZONES = 30
+        private const val BATTERY_STOP_MOTION = 10
+        private const val BATTERY_RESUME_MOTION = 20
+
         fun start(ctx: Context) = send(ctx, ACTION_START)
 
         fun stop(ctx: Context) {
@@ -85,6 +96,7 @@ class CamService : Service(), HttpServer.Host {
     private val recorder = Recorder(this, audio)
     private val motion = Motion()
     private val publicFeed = PublicFeed()
+    private lateinit var uploader: Uploader
 
     /** True while the running recording was started by motion, not by hand. */
     private var motionOwned = false
@@ -100,6 +112,7 @@ class CamService : Service(), HttpServer.Host {
 
     private var scheduler: ScheduledExecutorService? = null
     private var lastFrameCount = 0L
+    private var batteryTicks = 0
     private var started = false
 
     /** Whether streaming is enabled (viewers are accepted and wake the camera). */
@@ -150,6 +163,8 @@ class CamService : Service(), HttpServer.Host {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        uploader = Uploader(this)
+        uploader.start()
         publicFeed.configure(Prefs.publicFeedUrl, Prefs.publicFeedToken, Prefs.viewerPassword)
         hub = StreamHub()
         State.clients = 0
@@ -162,6 +177,7 @@ class CamService : Service(), HttpServer.Host {
         recorder.ringRef = ring
         recorder.onStopped = {
             motionOwned = false
+            uploader.wake()
             // The camera may now be the last reason to stay open.
             mainHandler.post {
                 if (!started) return@post
@@ -180,11 +196,23 @@ class CamService : Service(), HttpServer.Host {
         // A zone firing is a request for a recording with the seconds before
         // it in the file: the ring supplies those. A recording that is already
         // running - by hand, say - is left alone.
-        motion.onTrigger = { zone ->
+        motion.onTrigger = { zone, jpeg ->
             val err = if (recorder.recording) "recording already running" else preRollBlock()
             if (err == null) {
                 val s = camera.currentSize
-                recorder.start(s.width, s.height, "zone$zone")
+                // One timestamp names both files, so the still and its video
+                // are obvious partners on the server.
+                val stamp = java.text.SimpleDateFormat(
+                    "yyyyMMdd-HHmmss", java.util.Locale.US
+                ).format(java.util.Date())
+                recorder.start(s.width, s.height, "zone$zone", stamp)
+                // Which pre-roll this clip began with, under its name: the
+                // setting may be changed later, and the player's motion
+                // marker has to stay where the trigger actually was.
+                Prefs.notePreRoll("zone$zone-$stamp.mp4", Prefs.motionPreRoll)
+                if (Prefs.uploadEnabled && Prefs.uploadStills) {
+                    uploader.addStill("zone$zone-$stamp.jpg", jpeg)
+                }
                 motionOwned = true
                 quietUntil = System.currentTimeMillis() + motion.quietSeconds() * 1000L
                 Log.i(TAG, "motion recording started (zone $zone)")
@@ -297,7 +325,16 @@ class CamService : Service(), HttpServer.Host {
         watchNetwork()
         scheduleMaintenance()
         LogFolder.mirror(this)   // also picks up the lines a previous run left
-        Thread { recorder.cleanupOrphans() }.apply { isDaemon = true }.start()
+        Thread {
+            recorder.cleanupOrphans()
+            // A still is the cheap copy of an event whose video is the real
+            // record, so it never outlives that video. This also clears the
+            // stills of videos deleted while the app was not running. No
+            // folder means no answer, so nothing is dropped then.
+            recorder.videoBases()?.let { uploader.discardStillsNotIn(it) }
+        }.apply { isDaemon = true }.start()
+        uploader.start()
+        uploader.wake()
 
         if (!camera.hasPermission()) {
             State.lastError = "Camera permission not granted. Allow the camera for andWebCam in the phone's app settings."
@@ -320,6 +357,14 @@ class CamService : Service(), HttpServer.Host {
                             motionOwned = false
                             recorder.stop()
                         }
+                    }
+                    // The battery broadcast is sticky and cheap, but ten
+                    // seconds is plenty: the guard only moves in whole
+                    // percentage points.
+                    batteryTicks++
+                    if (batteryTicks >= 10) {
+                        batteryTicks = 0
+                        checkBattery()
                     }
                 }, 1, 1, TimeUnit.SECONDS)
             }
@@ -388,6 +433,38 @@ class CamService : Service(), HttpServer.Host {
             Battery(pct, charging, temp)
         } catch (e: Exception) {
             Battery(null, false, null)
+        }
+    }
+
+    /**
+     * The battery guard, run every ten seconds from the scheduler. Uploads
+     * stop on their own below 20%; here detection moves inside the zones
+     * below 30% and monitoring is switched off below 10%, coming back at 20%.
+     *
+     * [Prefs.motionBatteryPause] is what makes the stop ours to undo: a
+     * deliberate "stop motion" from the pane is never overridden, and a
+     * restart with monitoring paused still knows to bring it back.
+     */
+    private fun checkBattery() {
+        val level = batteryInfo().level ?: return
+        motion.setZoneOnly(level < BATTERY_ZONES)
+        if (Prefs.motionBatteryPause) {
+            if (motion.enabled) {
+                // The operator switched it on again: the guard lets go.
+                Prefs.motionBatteryPause = false
+            } else if (level >= BATTERY_RESUME_MOTION) {
+                val err = motion.setEnabled(true)
+                if (err == null) {
+                    Prefs.motionBatteryPause = false
+                    Log.i(TAG, "battery $level%; motion resumed")
+                } else {
+                    Log.w(TAG, "battery $level%; motion stayed off: $err")
+                }
+            }
+        } else if (motion.enabled && level < BATTERY_STOP_MOTION) {
+            Prefs.motionBatteryPause = true
+            motion.setEnabled(false)
+            Log.i(TAG, "battery $level%; motion paused until $BATTERY_RESUME_MOTION%")
         }
     }
 
@@ -663,6 +740,7 @@ class CamService : Service(), HttpServer.Host {
         // A running session must end with the service, or its file is left
         // unfinishable and the next start deletes it.
         recorder.stopBlocking(3000)
+        uploader.stop()
         closeCamera()
         releaseLocks()
         scheduler?.shutdownNow()
@@ -727,6 +805,10 @@ class CamService : Service(), HttpServer.Host {
             "motionPreview" to motion.previewing(),
             "motionZones" to motion.zoneCount(),
             "motionAspect" to motion.zoneAspect(),
+            // True while the battery guard is holding motion off, and true
+            // while detection is limited to the zones to save power.
+            "motionPausedBattery" to Prefs.motionBatteryPause,
+            "motionZoneOnly" to motion.zoneOnly(),
             "preRoll" to Prefs.motionPreRoll,
             // Latest analysis-tick numbers, for tuning from a distance.
             "motionDiag" to motion.diagnostics(),
@@ -752,6 +834,7 @@ class CamService : Service(), HttpServer.Host {
                 ?.isDeviceOwnerApp(packageName) == true),
             "updateNote" to Prefs.updateNote,
             "cert" to Acme.status(this),
+            "upload" to uploader.statusMap(),
         )
     }
 
@@ -759,6 +842,7 @@ class CamService : Service(), HttpServer.Host {
         var restartCamera = false
         var restartNet = false
         var restartMdns = false
+        var uploadChanged = false
         val oldResolution = Prefs.resolution
         val oldOrientation = Prefs.orientation
         for ((k, v) in vals) {
@@ -799,6 +883,44 @@ class CamService : Service(), HttpServer.Host {
                     Prefs.viewerPassword = v
                     publicFeed.configure(Prefs.publicFeedUrl, Prefs.publicFeedToken, v)
                 }
+                "uploadEnabled" -> { Prefs.uploadEnabled = v.toBoolean(); uploadChanged = true }
+                "uploadHost" -> {
+                    // A pinned key belongs to one server; a new address must be
+                    // trusted again rather than compared with the old key.
+                    if (Prefs.uploadHost != v.trim()) uploader.forgetHostKey()
+                    Prefs.uploadHost = v; uploadChanged = true
+                }
+                "uploadPort" -> v.toIntOrNull()?.let {
+                    if (Prefs.uploadPort != it) uploader.forgetHostKey()
+                    Prefs.uploadPort = it; uploadChanged = true
+                }
+                "uploadUser" -> { Prefs.uploadUser = v; uploadChanged = true }
+                "uploadAuth" -> { Prefs.uploadAuth = v; uploadChanged = true }
+                "uploadPassword" -> if (v.isNotEmpty()) {
+                    Prefs.setUploadPassword(v); uploadChanged = true
+                }
+                "uploadPrivateKey" -> if (v.isNotEmpty()) {
+                    Prefs.setUploadPrivateKey(v); uploadChanged = true
+                }
+                "uploadPassphrase" -> if (v.isNotEmpty()) {
+                    Prefs.setUploadPassphrase(v); uploadChanged = true
+                }
+                "uploadClearSecrets" -> if (v.toBoolean()) {
+                    Prefs.clearUploadSecrets(); uploadChanged = true
+                }
+                "uploadForgetHost" -> if (v.toBoolean()) {
+                    uploader.forgetHostKey(); uploadChanged = true
+                }
+                "uploadDir" -> { Prefs.uploadDir = v; uploadChanged = true }
+                "uploadVideos" -> { Prefs.uploadVideos = v.toBoolean(); uploadChanged = true }
+                "uploadStill" -> { Prefs.uploadStills = v.toBoolean(); uploadChanged = true }
+                "uploadRateKbps" -> v.toIntOrNull()?.let { Prefs.uploadRateKbps = it; uploadChanged = true }
+                "uploadRetainEnabled" -> { Prefs.uploadRetainEnabled = v.toBoolean(); uploadChanged = true }
+                "uploadRetainDays" -> v.toIntOrNull()?.let { Prefs.uploadRetainDays = it; uploadChanged = true }
+                "uploadRetainGb" -> v.toIntOrNull()?.let { Prefs.uploadRetainGb = it; uploadChanged = true }
+                "uploadSubdirYear" -> { Prefs.uploadSubdirYear = v.toBoolean(); uploadChanged = true }
+                "uploadSubdirMonth" -> { Prefs.uploadSubdirMonth = v.toBoolean(); uploadChanged = true }
+                "uploadSubdirDay" -> { Prefs.uploadSubdirDay = v.toBoolean(); uploadChanged = true }
             }
         }
         // Zones are drawn in the displayed frame's coordinates. A change that
@@ -822,6 +944,7 @@ class CamService : Service(), HttpServer.Host {
         configureRing()
         if (restartMdns) restartMdns()
         if (restartNet) scheduleNetRestart()
+        if (uploadChanged) uploader.settingsChanged()
         updateNotification()
     }
 
@@ -1043,6 +1166,8 @@ class CamService : Service(), HttpServer.Host {
             "detector" to motion.detectorName,
             "detectorError" to motion.detectorError,
             "lightGate" to motion.lightGate(),
+            "zoneOnly" to motion.zoneOnly(),
+            "pausedBattery" to Prefs.motionBatteryPause,
             "previewing" to motion.previewing(),
             "boxes" to motion.boxSnapshot(),
             "aspect" to motion.zoneAspect(),
@@ -1091,11 +1216,42 @@ class CamService : Service(), HttpServer.Host {
         return null
     }
 
-    override fun recordingInfo(): Map<String, Any?> = recorder.list()
+    override fun uploadTest(): Map<String, Any?> = uploader.test()
 
-    override fun deleteRecording(name: String): String? = recorder.delete(name)
+    override fun uploadTrust(fingerprint: String): String? = uploader.trust(fingerprint)
 
-    override fun deleteAllRecordings(): String? = recorder.deleteAll()
+    override fun uploadNow() = uploader.wake()
+
+    override fun recordingInfo(): Map<String, Any?> {
+        val out = recorder.list().toMutableMap()
+        @Suppress("UNCHECKED_CAST")
+        val videos = (out["videos"] as? List<Map<String, Any?>>)?.map { v ->
+            val name = v["name"] as? String ?: ""
+            val size = (v["size"] as? Number)?.toLong() ?: 0L
+            // The pre-roll this recording began with: the player marks the
+            // trigger that many seconds in. Absent for manual recordings.
+            v + ("uploaded" to uploader.isUploaded(name, size)) +
+                ("preRoll" to Prefs.preRollOf(name))
+        }
+        if (videos != null) out["videos"] = videos
+        return out
+    }
+
+    override fun deleteRecording(name: String): String? {
+        val err = recorder.delete(name)
+        // The still that started this video is the same event; it goes too.
+        if (err == null) uploader.discardStill(name)
+        return err
+    }
+
+    override fun deleteAllRecordings(): String? {
+        val err = recorder.deleteAll()
+        if (err == null) {
+            val n = uploader.discardAllStills()
+            if (n > 0) recorder.lastNote = "Deleted all videos and $n waiting stills."
+        }
+        return err
+    }
 
     override fun videoFile(name: String): Recorder.File? = recorder.videoFile(name)
 

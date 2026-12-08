@@ -656,20 +656,23 @@ class CameraController(
         val ranges = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?: return Range(want, want)
         val target = if (fpsScaleMilli(c)) want * 1000 else want
-        // The frame rate setting is a target, not a guarantee: AE is left in
-        // charge of exposure, so in poor light it will trade frames for
-        // brightness (a 60 ms frame in a dim room against 33 ms in daylight).
-        // Pinning SENSOR_FRAME_DURATION would hold the rate but darken the
-        // picture, which is not what we want here.
+        // Cap the pipeline at the rate that is actually wanted instead of
+        // letting it run flat out and dropping the surplus frames here. A
+        // 1080p sensor at 30 fps costs roughly twice the power of one at 15,
+        // and on this phone the extra frames were thrown away unseen: the
+        // requested 15 fps was honoured in software while the sensor, ISP and
+        // JPEG encoder ran at 28.
         //
-        // Let the pipeline run as fast as it will and throttle in software below.
-        // Asking for a fixed range looks tidier, but the HAL then under-delivers
-        // it: with (15,15) it managed only 12.5 results a second while the sensor
-        // reported a 66.7 ms frame, whereas a wide range keeps it at 20+ and the
-        // requested rate can actually be met.
-        ranges.maxByOrNull { it.upper }?.let { return it }
-        ranges.firstOrNull { it.lower <= target && target <= it.upper }?.let { return it }
-        return ranges.minByOrNull { abs(it.upper - target) } ?: Range(target, target)
+        // The tightest range has a cost: AE is left in charge of exposure, so
+        // in poor light it trades frames for brightness (with a fixed (15,15)
+        // the HAL managed 12.5 results a second against a 66.7 ms sensor
+        // frame). Taking the nearest range at or above the request keeps that
+        // small, and a dim night showing 12.5 fps is better than one paying
+        // for 28.
+        val covering = ranges.filter { it.upper >= target }
+        covering.minByOrNull { it.upper }?.let { return it }
+        // No range reaches the request; the fastest available is the closest.
+        return ranges.maxByOrNull { it.upper } ?: Range(target, target)
     }
 
     private fun cropRegion(c: CameraCharacteristics, zoomRatio: Float): Rect? {

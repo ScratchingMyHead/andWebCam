@@ -54,8 +54,8 @@ class Motion {
         var firing = false
     }
 
-    /** Invoked when a zone fires; argument is the zone's 1-based position. */
-    @Volatile var onTrigger: ((Int) -> Unit)? = null
+    /** Invoked when a zone fires; arguments are the zone's 1-based position and the frame. */
+    @Volatile var onTrigger: ((Int, ByteArray) -> Unit)? = null
 
     @Volatile var enabled = false
         private set
@@ -84,6 +84,13 @@ class Motion {
 
     @Volatile var active = false
         private set
+
+    /**
+     * True while the analyser may look only inside the zones. Set by the
+     * service's battery guard (below 30%); the grid ignores it and OpenCV
+     * crops to the zone boxes, which is cheaper but blind outside them.
+     */
+    @Volatile private var zoneOnly = false
 
     private var lastTrigger = 0L
     private var lastDecodeSig = ""
@@ -117,6 +124,7 @@ class Motion {
         "boxes" to boxes.size,
         "detector" to detectorName,
         "preview" to previewing(),
+        "zoneOnly" to zoneOnly,
     )
 
     /** Newest activation event last; a small ring buffer for the debug pane. */
@@ -222,6 +230,18 @@ class Motion {
     fun triggerLevel(): Int = Prefs.motionLevel
 
     fun setTriggerLevel(v: Int) { Prefs.motionLevel = v }
+
+    /** Low battery: may the analyser look only inside the zones? */
+    fun zoneOnly(): Boolean = zoneOnly
+
+    fun setZoneOnly(on: Boolean) {
+        if (on == zoneOnly) return
+        zoneOnly = on
+        // The two modes keep different backgrounds; start clean so the first
+        // tick in the new mode does not look like a scene cut.
+        detector.reset()
+        Log.i(TAG, "motion analysis ${if (on) "limited to the zones" else "over the whole frame"}")
+    }
 
     /** Grid cells across the long edge, 4-160; the next tick picks it up. */
     fun gridSize(): Int = Prefs.motionGrid
@@ -379,7 +399,10 @@ class Motion {
         }
         // OpenCV needs the bitmap itself; the grid works from the grey bytes.
         val result = try {
-            detector.analyse(bmp, grey, w, h, Prefs.motionLevel)
+            detector.analyse(
+                bmp, grey, w, h, Prefs.motionLevel,
+                if (zoneOnly) zoneAreas() else emptyList(),
+            )
         } finally {
             bmp.recycle()
         }
@@ -552,7 +575,7 @@ class Motion {
         lastOverall = overall
         if (fired.isNotEmpty()) {
             Log.i(TAG, "motion in zone ${fired.joinToString(", ")}")
-            onTrigger?.invoke(fired.first())
+            onTrigger?.invoke(fired.first(), jpeg)
         }
     }
 
@@ -580,9 +603,27 @@ class Motion {
         bx: Float, by: Float, bw: Float, bh: Float,
     ): Boolean = ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
 
+    /** Each zone's bounding box, for the low-battery detector path. */
+    private fun zoneAreas(): List<Area> = synchronized(zones) {
+        zones.mapNotNull { z ->
+            if (z.points.isEmpty()) return@mapNotNull null
+            var minX = 1.0
+            var minY = 1.0
+            var maxX = 0.0
+            var maxY = 0.0
+            for (p in z.points) {
+                minX = min(minX, p.first)
+                minY = min(minY, p.second)
+                maxX = max(maxX, p.first)
+                maxY = max(maxY, p.second)
+            }
+            if (maxX - minX <= 0.0 || maxY - minY <= 0.0) return@mapNotNull null
+            Area(minX.toFloat(), minY.toFloat(), (maxX - minX).toFloat(), (maxY - minY).toFloat())
+        }
+    }
+
     /** Centroid or a corner inside the polygon is enough to count as inside. */
-    private fun overlapsZone(t: Track, points: List<Pair<Double, Double>>): Boolean {
-        val cx = t.x + t.w / 2.0
+    private fun overlapsZone(t: Track, points: List<Pair<Double, Double>>): Boolean {        val cx = t.x + t.w / 2.0
         val cy = t.y + t.h / 2.0
         if (inside(points, cx, cy)) return true
         for (x in listOf(t.x.toDouble(), (t.x + t.w).toDouble())) {

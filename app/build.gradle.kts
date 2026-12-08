@@ -112,4 +112,7 @@ dependencies {
     implementation("org.opencv:opencv:4.12.0")
     // WebSocket client for the outbound public feed. Not AndroidX.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // SFTP client for uploading recordings. Pure Java, no AndroidX, and the
+    // maintained fork supports modern host keys and OpenSSH private keys.
+    implementation("com.github.mwiede:jsch:0.2.25")
 }

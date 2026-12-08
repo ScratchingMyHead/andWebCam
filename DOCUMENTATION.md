@@ -59,7 +59,7 @@ Most camera settings apply as soon as they are changed.
 | --- | --- | --- |
 | Camera | Back | Front or back camera. |
 | Resolution | Auto | Any size the camera supports. Changing it restarts the camera. |
-| Frame rate | 15 fps | Capture rate; available rates come from the camera. |
+| Frame rate | 15 fps | Capture rate; available rates come from the camera. It also caps the camera pipeline itself, which is the largest power saving in the app: see [Power and battery](#power-and-battery). |
 | JPEG quality | 80 | 10–100. Higher quality gives larger frames and more network traffic. |
 | Zoom | 1× | Digital zoom, up to the camera's maximum. |
 | Streaming scale | 50% | 25 / 50 / 75 / 100. Only the viewer's stream is downscaled, and only while somebody is watching. Recordings and motion analysis always use the full camera frame. Lower values reduce the phone's encoding and network load. |
@@ -165,6 +165,85 @@ once on the phone screen. Files are written to `video/` inside it as
 `video-YYYYMMDD-HHMMSS.mp4`, or `zoneN-YYYYMMDD-HHMMSS.mp4` for motion
 recordings. The pane lists, plays and deletes them.
 
+The list shows when each recording started, how long it ran and how big it is;
+the file name is the row's tooltip. Playing one opens a small player:
+**Previous** and **Next** step through the recordings in time — next to the
+newer one, previous to the older — and the list scrolls so the one playing
+keeps three rows of space above and below it. A click on the picture pauses or
+resumes it, and clicking anywhere outside the picture closes the player.
+
+The player has its own transport bar — play/pause, a seek strip, the position
+readout, mute and full screen; the keyboard's space and arrow keys work too.
+The strip is the player's ruler: its left end is the first frame of the file
+and its right end the last, so a position on it always means the same thing as
+the readout beside it. A motion recording begins with its pre-roll, so a
+yellow tick marked **motion** sits on the strip that many seconds in, and the
+**Motion** button jumps straight to it. The tick uses the pre-roll the clip
+was recorded with, not the current setting, so changing the setting later does
+not move it. Recordings started by hand have no trigger and no tick. The
+browser's own player controls are not used, because their seek bar does not
+span the video's width and a marker over the picture could never be lined up
+with it.
+
+### Upload recordings
+
+Finished recordings can be copied to an SSH server over SFTP. Uploading is
+independent of local recording: a file is always written to the phone first,
+and a failed upload only delays the copy. Enable it in the collapsible **Upload
+recordings** section of the settings pane.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Upload finished recordings | Off | Turns the uploader on. Turning it off stops new attempts; files stay queued. |
+| Server | - | Host name or address of the SSH server. |
+| Port | 22 | SSH port. |
+| User | - | The account to sign in as. |
+| Sign in with | Private key | **Private key** pastes an OpenSSH/PEM key; **Password** uses the saved password. |
+| Password | - | Used with password sign-in. Blank keeps the saved one. |
+| Private key | - | The whole key file. Blank keeps the saved one. |
+| Key passphrase | - | Only if the key is encrypted. Blank keeps the saved one. |
+| This camera's own folder | - | Absolute path on the server, for example `/var/local/andWebCam/cam2`. |
+| Upload videos | On | Send finished MP4s. |
+| Upload the still that started each recording | On | Send the JPEG captured at the moment a motion zone fired. Manual recordings have no still. |
+| Upload speed limit, KB/s | 0 | Throttles the upload; 0 is unlimited. |
+| Date folders | Off | Add Year, then Month, then Day subfolders inside the camera folder. Month requires Year, and Day requires both. |
+| Delete old files on the server after uploading | Off | Remotely delete files this app wrote when the age or size limit is exceeded. |
+| Keep files for at most (days) | 30 | 0 turns the age limit off. |
+| Keep this folder under (GB) | 20 | 0 turns the size limit off. |
+
+**Each camera must have its own folder. Never point two cameras at the same
+folder:** cleanup deletes the oldest files it finds, and a shared folder would
+let one camera remove another's recordings.
+
+Files are named `YYYYMMDD-HHMMSS-video.mp4` and `YYYYMMDD-HHMMSS-zoneN.mp4`,
+with the matching still as `.jpg` using the same timestamp and zone. By default
+they sit directly in the camera folder; the date option nests them as
+`/2026/12/06/…`. Uploads go one at a time, stills first, and an interrupted
+file resumes from the bytes already sent. A video is retried with a growing
+delay until it is uploaded or deleted locally, and the queue survives app
+restarts and reboots. A still is deleted from the phone once it is on the
+server. A still belongs to the video its trigger started, so deleting the video
+deletes the still as well, including one that is still waiting to be uploaded;
+stills left behind by videos deleted while the app was down are cleared when it
+next starts. In the recording list, a video's size is shown in subdued green
+once it has been uploaded and subdued red while it is still waiting (and stays
+plain when uploads are off); hovering it says which. Downloading a video is
+done from the player's bar, not the list.
+
+The first connection shows the server's SSH host-key fingerprint. Compare it
+with the server, then press **Trust host key**; a later change is refused until
+it is trusted again. Credentials are encrypted with a key held by the Android
+Keystore, so a restored backup on another phone asks for them again.
+
+Remote cleanup is optional. Leave it off to prune with your own script on the
+server instead; when it is on, the phone deletes only files matching this app's
+name pattern, oldest first, and only after an upload finishes. Local retention
+(the recording cap) is unaffected and continues to delete the oldest local
+files even while uploads are failing.
+
+Uploads stop while the battery is below 20% and resume on their own above it;
+the queue keeps being counted either way. See [Power and battery](#power-and-battery).
+
 ### Motion pane
 
 | Setting | Default | What it does |
@@ -248,6 +327,32 @@ Newest events are first. Its columns are:
 
 A line is recorded when the overall level rises by more than two points, and
 always when a recording starts.
+
+## Power and battery
+
+A phone that goes flat at a remote site is worse than a late video, so three
+things give way before that happens. The guard reads the sticky battery
+broadcast every ten seconds and only moves on whole percentage points, so a
+level sitting on a threshold cannot flap the camera.
+
+| Battery | What changes |
+| --- | --- |
+| below 30% | OpenCV detection looks only inside the activation zones. Each zone keeps its own background and the work is proportional to the area its bounding box covers; on this camera the two zones are about a quarter of the frame, so three quarters of the per-tick work is skipped. The two modes keep separate backgrounds, so a switch starts fresh. While this is on, boxes outside the zones disappear from the pane and an object is only noticed once it is inside a zone. The cell-grid detector ignores this and always looks at the whole frame. |
+| below 20% | Uploads stop. The queue is still counted, so the page keeps showing what is waiting, but nothing connects. |
+| below 10% | Motion is switched off and the camera closes unless somebody is watching. It comes back at 20%. The pause is remembered across a restart, so a phone that died below the threshold does not start monitoring again until it is charged. A manual **Start motion** cancels the guard's claim. |
+
+Two elsewhere-unrelated settings also matter:
+
+* **Frame rate** is a cap on the camera pipeline, not only on the frames
+  delivered. The sensor, ISP and JPEG encoder run at the requested rate; left
+  to run flat out at 1080p this phone produced about 28 fps and the app threw
+  half of them away. In poor light the tightest range can deliver slightly less
+  than requested (12–14 fps for 15) because auto-exposure trades frames for
+  brightness.
+* Recordings are encoded at about 0.17 bits per pixel per frame — roughly
+  5.2 Mbit/s at 1080p15 — rather than the quarter-bit setting used before,
+  which bought quality the scene does not need and filled both the card and
+  the uplink.
 
 ## HTTPS and certificates
 

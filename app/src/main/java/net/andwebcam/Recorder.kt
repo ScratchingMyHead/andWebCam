@@ -171,12 +171,12 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
      * null when it was accepted (it starts asynchronously on the worker) or
      * a sentence saying why not.
      */
-    fun start(w: Int, h: Int, prefix: String = "video"): String? {
+    fun start(w: Int, h: Int, prefix: String = "video", stamp: String? = null): String? {
         synchronized(this) {
             if (recording || starting) return null
             starting = true
         }
-        jobs.offer { doStart(w, h, prefix) }
+        jobs.offer { doStart(w, h, prefix, stamp) }
         return null
     }
 
@@ -266,7 +266,6 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         return out
     }
 
-    /** Delete a finished video by name. Only names the app itself makes. */
     /**
      * A finished recording: "video-" for sessions started by hand and
      * "zone<N>-" for ones a motion zone started.
@@ -282,6 +281,23 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
      */
     private fun nameOrder(name: String): String = name.substringAfter('-')
 
+    /**
+     * Base names of the videos that are on the phone now, finished or still
+     * being recorded ("zone1-20261208-154238"). The uploader pairs a still
+     * with its video by this name. Null when no folder is chosen, so a
+     * missing permission can never be read as "there are no videos".
+     */
+    fun videoBases(): Set<String>? {
+        val t = Saf.tree ?: return null
+        val d = Saf.findDoc(cr, t, t, VIDEOS_DIR) ?: return null
+        return Saf.listChildren(cr, t, d).asSequence()
+            .map { it.name }
+            .filter { it.endsWith(".mp4") }
+            .map { it.removeSuffix(".mp4").removeSuffix(".tmp") }
+            .toSet()
+    }
+
+    /** Delete a finished video by name. Only names the app itself makes. */
     fun delete(name: String): String? {
         if (!isVideoName(name)) return "no such video"
         val t = Saf.tree ?: return "no folder has been chosen"
@@ -340,11 +356,11 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
      // unless a session has taken over - so a failed start never blocks the
      * next one, and a second start request cannot sneak in behind the first.
      */
-    private fun doStart(w: Int, h: Int, prefix: String) {
+    private fun doStart(w: Int, h: Int, prefix: String, stamp: String?) {
         if (recording) return
         memoryFailure = false
         try {
-            beginSession(w, h, prefix)
+            beginSession(w, h, prefix, stamp)
         } catch (e: OutOfMemoryError) {
             note(MEMORY_ERROR)
         } finally {
@@ -352,7 +368,7 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         }
     }
 
-    private fun beginSession(w: Int, h: Int, prefix: String = "video") {
+    private fun beginSession(w: Int, h: Int, prefix: String = "video", stamp: String? = null) {
         val t = Saf.tree
         if (t == null) {
             note("Choose a storage location on the phone first: recordings go into its video subfolder.")
@@ -374,7 +390,8 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         capBytes = (free?.let { (it * Prefs.videoCapPercent) / 100L })?.takeIf { it > 0L }
         existingBytes = prune(d, t, capBytes, 0L)
 
-        startTs = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        startTs = stamp?.takeIf { it.matches(Regex("\\d{8}-\\d{6}")) }
+            ?: SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         triggerPrefix = prefix
         val tempName = "$prefix-$startTs.tmp.mp4"
         val doc = Saf.findDoc(cr, t, d, tempName) ?: Saf.createDoc(cr, d, tempName, "*/*")
@@ -1178,8 +1195,12 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
     private fun codecFormat(w: Int, h: Int): MediaFormat =
         MediaFormat.createVideoFormat(MIME_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            // About a quarter bit per pixel per frame: ~3.5 Mbit/s at 720p15.
-            setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 15) / 4)
+            // About 0.17 bits per pixel per frame: ~5.2 Mbit/s at 1080p15.
+            // The old quarter-bit setting (~7.8 Mbit/s) bought quality the
+            // scene does not need, and filled both the card and the uplink;
+            // this is a third smaller without being visibly softer on a
+            // security camera.
+            setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 15) / 6)
             setInteger(MediaFormat.KEY_FRAME_RATE, 15)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }

@@ -108,6 +108,15 @@ class HttpServer(
         /** The recordings' share of the free space, in percent. Null on success. */
         fun setRecordingCap(percent: Int): String?
 
+        /** Connects to the upload server and reports the result and host key. */
+        fun uploadTest(): Map<String, Any?>
+
+        /** Pins the host key the page just displayed; null on success. */
+        fun uploadTrust(fingerprint: String): String?
+
+        /** Rereads the upload queue now instead of waiting for the next retry. */
+        fun uploadNow()
+
         /** The recording pane's data: storage figures and the finished videos. */
         fun recordingInfo(): Map<String, Any?>
 
@@ -366,6 +375,9 @@ class HttpServer(
                     if (role != Role.ADMIN) {
                         m.remove("version")
                         m.remove("build")
+                        // The SSH server, account name and folder are the
+                        // admin's business too.
+                        m.remove("upload")
                     }
                     m["admin"] = role == Role.ADMIN
                     m["anonView"] = Prefs.anonView
@@ -525,6 +537,30 @@ class HttpServer(
             method == "GET" && path == "/api/record/list" -> {
                 if (role != Role.ADMIN) unauthorized(output) else {
                     respond(output, 200, "application/json", jsonBytes(host.recordingInfo()))
+                }
+            }
+
+            method == "POST" && path == "/api/upload/test" -> {
+                if (role != Role.ADMIN) unauthorized(output) else {
+                    respond(output, 200, "application/json", jsonBytes(host.uploadTest()))
+                }
+            }
+
+            method == "POST" && path == "/api/upload/trust" -> {
+                if (role != Role.ADMIN) unauthorized(output) else {
+                    val vals = parseFlatJson(String(body))
+                    val err = host.uploadTrust(vals["fingerprint"] ?: "")
+                    respond(
+                        output, 200, "application/json",
+                        jsonBytes(mapOf("ok" to (err == null), "error" to err)),
+                    )
+                }
+            }
+
+            method == "POST" && path == "/api/upload/now" -> {
+                if (role != Role.ADMIN) unauthorized(output) else {
+                    host.uploadNow()
+                    respond(output, 200, "application/json", jsonBytes(mapOf("ok" to true)))
                 }
             }
 

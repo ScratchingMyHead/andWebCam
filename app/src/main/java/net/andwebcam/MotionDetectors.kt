@@ -34,10 +34,28 @@ class Analysis(
     val rejectedLight: Int = 0,
 )
 
+/** A rectangle of the frame in normalized coordinates. */
+class Area(val x: Float, val y: Float, val w: Float, val h: Float)
+
 interface FrameDetector {
     val name: String
     val error: String?
-    fun analyse(bitmap: Bitmap, grey: ByteArray, w: Int, h: Int, sensitivity: Int): Analysis
+
+    /**
+     * [areas] is the power-saving request: when it is not empty the detector
+     * may look only inside those rectangles. The grid ignores it; OpenCV
+     * crops to them, which is much cheaper but cannot see anything outside
+     * them - including an object arriving from just beyond a zone.
+     */
+    fun analyse(
+        bitmap: Bitmap,
+        grey: ByteArray,
+        w: Int,
+        h: Int,
+        sensitivity: Int,
+        areas: List<Area>,
+    ): Analysis
+
     fun reset()
 }
 
@@ -60,7 +78,14 @@ class GridDetector : FrameDetector {
         gridH = 0
     }
 
-    override fun analyse(bitmap: Bitmap, grey: ByteArray, w: Int, h: Int, sensitivity: Int): Analysis {
+    override fun analyse(
+        bitmap: Bitmap,
+        grey: ByteArray,
+        w: Int,
+        h: Int,
+        sensitivity: Int,
+        areas: List<Area>,
+    ): Analysis {
         val cells = Prefs.motionGrid.coerceIn(4, 160)
         val gw: Int
         val gh: Int
@@ -210,6 +235,28 @@ class CvDetector : FrameDetector {
 
     override val error: String? get() = loadError
 
+    /** Per-zone models for the low-battery path; rebuilt when the boxes change. */
+    private class RegionModel(val w: Int, val h: Int) {
+        var mog: org.opencv.video.BackgroundSubtractor? = null
+        var lastSensitivity = -1
+        var bg: FloatArray? = null
+        var cur: FloatArray? = null
+        var bytes: ByteArray? = null
+    }
+
+    private class RegionResult(
+        val detections: List<Detection>,
+        val changed: Int,
+        val total: Int,
+        val peak: Double,
+        val delta: Double,
+        val rejected: Int,
+        val skip: Boolean = false,
+    )
+
+    private var regionKey = ""
+    private var regions: List<RegionModel> = emptyList()
+
     override fun reset() {
         synchronized(mogLock) {
             bg = null
@@ -217,19 +264,33 @@ class CvDetector : FrameDetector {
             bgH = 0
             mog = null
             lastSensitivity = -1
+            regionKey = ""
+            regions = emptyList()
         }
     }
 
     private fun newMog(sensitivity: Int) {
-        // Higher sensitivity means a lower difference is enough to count.
-        threshold = (40 - sensitivity * 0.28).coerceIn(8.0, 40.0)
-        mog = org.opencv.video.Video.createBackgroundSubtractorMOG2(400, threshold, true)
+        mog = makeMog(sensitivity)
         lastSensitivity = sensitivity
     }
 
-    override fun analyse(bitmap: Bitmap, grey: ByteArray, w: Int, h: Int, sensitivity: Int): Analysis {
+    /** A fresh model; higher sensitivity means a lower difference is enough. */
+    private fun makeMog(sensitivity: Int): org.opencv.video.BackgroundSubtractor {
+        threshold = (40 - sensitivity * 0.28).coerceIn(8.0, 40.0)
+        return org.opencv.video.Video.createBackgroundSubtractorMOG2(400, threshold, true)
+    }
+
+    override fun analyse(
+        bitmap: Bitmap,
+        grey: ByteArray,
+        w: Int,
+        h: Int,
+        sensitivity: Int,
+        areas: List<Area>,
+    ): Analysis {
         val err = loadError
         if (err != null) return Analysis(skip = true)
+        if (areas.isNotEmpty()) return analyseAreas(grey, w, h, sensitivity, areas)
         val n = w * h
         val cur = FloatArray(n) { (grey[it].toInt() and 0xFF).toFloat() }
 
@@ -359,6 +420,191 @@ class CvDetector : FrameDetector {
         } finally {
             rgba.release(); gmat.release(); mask.release()
             opened.release(); cleaned.release(); closed.release(); hierarchy.release()
+            openKernel.release(); dilateKernel.release(); closeKernel.release()
+            contours.forEach { it.release() }
+        }
+    }
+
+    /**
+     * The low-battery path: the same detection run on each zone's bounding
+     * box instead of the whole frame, straight from the grey bytes (no RGBA
+     * copy, no bitmap). Each box keeps its own background, so a tree just
+     * outside a zone cannot teach the model that the zone is empty.
+     *
+     * It cannot see an object coming from outside a zone until it is inside,
+     * which is why it is only used while the level is low: the boxes on the
+     * pane stop matching what the full-frame run would show.
+     */
+    private fun analyseAreas(
+        grey: ByteArray,
+        fw: Int,
+        fh: Int,
+        sensitivity: Int,
+        areas: List<Area>,
+    ): Analysis {
+        val boxes = areas.mapNotNull { a ->
+            val x0 = (a.x * fw).toInt().coerceIn(0, fw - 1)
+            val y0 = (a.y * fh).toInt().coerceIn(0, fh - 1)
+            val x1 = ((a.x + a.w) * fw).toInt().coerceIn(x0 + 1, fw)
+            val y1 = ((a.y + a.h) * fh).toInt().coerceIn(y0 + 1, fh)
+            if (x1 - x0 < 8 || y1 - y0 < 8) null else intArrayOf(x0, y0, x1, y1)
+        }
+        if (boxes.isEmpty()) return Analysis(total = fw * fh)
+
+        val key = boxes.joinToString(";") { "${it[0]},${it[1]},${it[2]},${it[3]}" }
+        if (key != regionKey || regions.size != boxes.size) {
+            regionKey = key
+            regions = boxes.map { RegionModel(it[2] - it[0], it[3] - it[1]) }
+        }
+
+        val out = ArrayList<Detection>()
+        var changed = 0
+        var total = 0
+        var rejected = 0
+        var peak = 0.0
+        var delta = 0.0
+        for ((i, box) in boxes.withIndex()) {
+            val r = analyseRegion(regions[i], box, grey, fw, fh, sensitivity)
+            changed += r.changed
+            total += r.total
+            rejected += r.rejected
+            delta += r.delta
+            if (r.peak > peak) peak = r.peak
+            if (r.skip) {
+                // A scene cut in one box: drop every model so the next tick
+                // compares like with like, as the full-frame path does.
+                regions = emptyList()
+                regionKey = ""
+                return Analysis(total = total, changed = changed, skip = true)
+            }
+            out.addAll(r.detections)
+        }
+        return Analysis(out, changed, total, 0.0, peak, false, rejected)
+    }
+
+    private fun analyseRegion(
+        model: RegionModel,
+        box: IntArray,
+        grey: ByteArray,
+        fw: Int,
+        fh: Int,
+        sensitivity: Int,
+    ): RegionResult {
+        val x0 = box[0]
+        val y0 = box[1]
+        val w = model.w
+        val h = model.h
+        val n = w * h
+        val bytes = model.bytes ?: ByteArray(n).also { model.bytes = it }
+        for (row in 0 until h) {
+            System.arraycopy(grey, (y0 + row) * fw + x0, bytes, row * w, w)
+        }
+        val cur = model.cur ?: FloatArray(n).also { model.cur = it }
+        for (i in 0 until n) cur[i] = (bytes[i].toInt() and 0xFF).toFloat()
+
+        var background = model.bg
+        if (background == null || background.size != n) {
+            model.bg = cur.copyOf()
+            model.mog = makeMog(sensitivity)
+            model.lastSensitivity = sensitivity
+            return RegionResult(emptyList(), 0, n, 0.0, 0.0, 0)
+        }
+        if (model.mog == null || model.lastSensitivity != sensitivity) {
+            model.mog = makeMog(sensitivity)
+            model.lastSensitivity = sensitivity
+        }
+
+        val gmat = org.opencv.core.Mat(h, w, org.opencv.core.CvType.CV_8UC1)
+        val mask = org.opencv.core.Mat()
+        val opened = org.opencv.core.Mat()
+        val cleaned = org.opencv.core.Mat()
+        val closed = org.opencv.core.Mat()
+        val contours = ArrayList<org.opencv.core.MatOfPoint>()
+        val hierarchy = org.opencv.core.Mat()
+        val openKernel = org.opencv.imgproc.Imgproc.getStructuringElement(
+            org.opencv.imgproc.Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(2.0, 2.0)
+        )
+        val dilateKernel = org.opencv.imgproc.Imgproc.getStructuringElement(
+            org.opencv.imgproc.Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(3.0, 3.0)
+        )
+        val closeKernel = org.opencv.imgproc.Imgproc.getStructuringElement(
+            org.opencv.imgproc.Imgproc.MORPH_RECT, org.opencv.core.Size(9.0, 3.0)
+        )
+        try {
+            gmat.put(0, 0, bytes)
+            synchronized(mogLock) { model.mog!!.apply(gmat, mask) }
+            mask.get(0, 0, bytes)
+            var shadowCount = 0
+            for (i in 0 until n) {
+                val v = bytes[i].toInt() and 0xFF
+                if (v == 127) { bytes[i] = 0; shadowCount++ }
+            }
+            mask.put(0, 0, bytes)
+
+            var changed = 0
+            for (i in 0 until n) if (bytes[i].toInt() and 0xFF != 0) changed++
+            if (changed > n * 0.45) {
+                model.mog = makeMog(sensitivity)
+                return RegionResult(emptyList(), changed, n, 0.0, 0.0, shadowCount, skip = true)
+            }
+
+            org.opencv.imgproc.Imgproc.morphologyEx(
+                mask, opened, org.opencv.imgproc.Imgproc.MORPH_OPEN, openKernel
+            )
+            org.opencv.imgproc.Imgproc.dilate(opened, cleaned, dilateKernel)
+            org.opencv.imgproc.Imgproc.morphologyEx(
+                cleaned, closed, org.opencv.imgproc.Imgproc.MORPH_CLOSE, closeKernel
+            )
+            contours.clear()
+            org.opencv.imgproc.Imgproc.findContours(
+                closed, contours, hierarchy,
+                org.opencv.imgproc.Imgproc.RETR_EXTERNAL,
+                org.opencv.imgproc.Imgproc.CHAIN_APPROX_SIMPLE,
+            )
+
+            val gate = Prefs.motionLightGate
+            // Areas are compared against the whole frame's scale, so an
+            // object's level means the same here as it does in the full run.
+            val full = fw.toFloat() * fh
+            val minArea = full * (0.0001 + (100 - sensitivity) * 0.00002)
+            val maxArea = full * 0.12
+            val levelSpan = ln(maxArea / minArea)
+            val out = ArrayList<Detection>()
+            var rejected = shadowCount
+            var peak = 0.0
+            var sumDelta = 0.0
+            for (i in 0 until n) {
+                val d = kotlin.math.abs(cur[i] - background!![i])
+                sumDelta += d
+                if (d > peak) peak = d.toDouble()
+            }
+            for (c in contours) {
+                val area = org.opencv.imgproc.Imgproc.contourArea(c)
+                if (area < minArea) continue
+                val r = org.opencv.imgproc.Imgproc.boundingRect(c)
+                if (r.width < 3 || r.height < 3) continue
+                if (r.width.toFloat() / r.height > 6f || r.height.toFloat() / r.width > 6f) continue
+                if (area / (r.width * r.height).toDouble() < 0.25) continue
+                if (gate && looksLikeLight(background!!, cur, w, h, r.x, r.y, r.width, r.height)) {
+                    rejected++
+                    continue
+                }
+                out.add(
+                    Detection(
+                        x = (x0 + r.x).toFloat() / fw,
+                        y = (y0 + r.y).toFloat() / fh,
+                        w = r.width.toFloat() / fw,
+                        h = r.height.toFloat() / fh,
+                        level = (100.0 * ln(max(area, minArea) / minArea) / levelSpan)
+                            .toInt().coerceIn(1, 100),
+                    )
+                )
+            }
+            for (i in 0 until n) background!![i] += (cur[i] - background!![i]) / 24f
+            return RegionResult(out, changed, n, peak, sumDelta, rejected)
+        } finally {
+            gmat.release(); mask.release(); opened.release(); cleaned.release(); closed.release()
+            hierarchy.release()
             openKernel.release(); dilateKernel.release(); closeKernel.release()
             contours.forEach { it.release() }
         }

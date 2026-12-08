@@ -2,9 +2,17 @@ package net.andwebcam
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
+import java.security.KeyStore
 import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 
 /**
@@ -53,6 +61,11 @@ object Prefs {
     private const val KEY_MOTION_GRID = "motion_grid"
     private const val KEY_MOTION_DETECTOR = "motion_detector"
     private const val KEY_MOTION_LIGHT_GATE = "motion_light_gate"
+    private const val KEY_MOTION_BATTERY_PAUSE = "motion_battery_pause"
+    private const val KEY_MOTION_PREROLLS = "motion_prerolls"
+
+    /** How many recordings keep their pre-roll: more than a month of events. */
+    private const val PRE_ROLL_KEEP = 512
     private const val KEY_CERT_ENABLED = "cert_enabled"
     private const val KEY_DDNS_ENABLED = "ddns_enabled"
     private const val KEY_CERT_DOMAIN = "cert_domain"
@@ -62,6 +75,29 @@ object Prefs {
     private const val KEY_CERT_STAGING = "cert_staging"
     private const val KEY_ACME_PORT = "acme_port"
     private const val KEY_PUBLIC_PORT = "public_port"
+
+    // Recording upload: the credentials are encrypted with an Android
+    // Keystore key; everything else is ordinary settings.
+    private const val KEY_UPLOAD_ENABLED = "upload_enabled"
+    private const val KEY_UPLOAD_HOST = "upload_host"
+    private const val KEY_UPLOAD_PORT = "upload_port"
+    private const val KEY_UPLOAD_USER = "upload_user"
+    private const val KEY_UPLOAD_AUTH = "upload_auth"
+    private const val KEY_UPLOAD_PASSWORD = "upload_password"
+    private const val KEY_UPLOAD_KEY = "upload_key"
+    private const val KEY_UPLOAD_PASSPHRASE = "upload_passphrase"
+    private const val KEY_UPLOAD_DIR = "upload_dir"
+    private const val KEY_UPLOAD_VIDEOS = "upload_videos"
+    private const val KEY_UPLOAD_STILLS = "upload_stills"
+    private const val KEY_UPLOAD_RATE = "upload_rate_kbps"
+    private const val KEY_UPLOAD_RETAIN = "upload_retain_enabled"
+    private const val KEY_UPLOAD_RETAIN_DAYS = "upload_retain_days"
+    private const val KEY_UPLOAD_RETAIN_GB = "upload_retain_gb"
+    private const val KEY_UPLOAD_YEAR = "upload_subdir_year"
+    private const val KEY_UPLOAD_MONTH = "upload_subdir_month"
+    private const val KEY_UPLOAD_DAY = "upload_subdir_day"
+    private const val KEY_UPLOAD_HOST_KEY = "upload_host_key"
+    private const val KEY_UPLOAD_DONE = "upload_done"
 
     private const val KEY_ADMIN_USER = "admin_user"
     private const val KEY_PASS_PLAIN = "pass_plain"
@@ -321,6 +357,15 @@ object Prefs {
         get() = sp.getBoolean(KEY_MOTION_ENABLED, false)
         set(v) = edit { putBoolean(KEY_MOTION_ENABLED, v) }
 
+    /**
+     * True while motion is off because the battery guard switched it off, so
+     * the guard knows it may switch it back on at the resume level and a
+     * deliberate "stop motion" from the operator is never overridden.
+     */
+    var motionBatteryPause: Boolean
+        get() = sp.getBoolean(KEY_MOTION_BATTERY_PAUSE, false)
+        set(v) = edit { putBoolean(KEY_MOTION_BATTERY_PAUSE, v) }
+
     var motionZones: String?
         get() = sp.getString(KEY_MOTION_ZONES, null)
         set(v) {
@@ -336,6 +381,47 @@ object Prefs {
     var motionPreRoll: Int
         get() = sp.getInt(KEY_MOTION_PREROLL, 10)
         set(v) = edit { putInt(KEY_MOTION_PREROLL, v.coerceIn(0, 30)) }
+
+    /**
+     * The pre-roll a recording was started with, remembered under its file
+     * name so the player can mark where the trigger was even after the
+     * setting has been changed. The setting only applies to new recordings.
+     *
+     * Entries are "name=seconds" and the oldest are dropped once the list
+     * grows past [PRE_ROLL_KEEP]; the timestamps in the names make the
+     * order obvious.
+     */
+    fun notePreRoll(name: String, seconds: Int) {
+        val map = preRolls().toMutableMap()
+        map[name] = seconds
+        if (map.size > PRE_ROLL_KEEP) {
+            val keep = map.keys.sortedBy { it.substringAfter('-') }.takeLast(PRE_ROLL_KEEP)
+            val kept = LinkedHashMap<String, Int>()
+            for (k in keep) map[k]?.let { kept[k] = it }
+            map.clear()
+            map.putAll(kept)
+        }
+        edit { putString(KEY_MOTION_PREROLLS, encodePreRolls(map)) }
+    }
+
+    /** Seconds of pre-roll [name] began with, or 0 when it was not a motion recording. */
+    fun preRollOf(name: String): Int = preRolls()[name] ?: 0
+
+    private fun preRolls(): Map<String, Int> {
+        val raw = sp.getString(KEY_MOTION_PREROLLS, null)
+        if (raw.isNullOrBlank()) return emptyMap()
+        val out = HashMap<String, Int>()
+        for (part in raw.split(';')) {
+            val at = part.lastIndexOf('=')
+            if (at <= 0) continue
+            val seconds = part.substring(at + 1).toIntOrNull() ?: continue
+            out[part.substring(0, at)] = seconds
+        }
+        return out
+    }
+
+    private fun encodePreRolls(map: Map<String, Int>): String =
+        map.entries.joinToString(";") { "${it.key}=${it.value}" }
 
     /**
      * How much a cell's brightness must shift against its background before
@@ -412,6 +498,185 @@ object Prefs {
     var publicPort: Int
         get() = sp.getInt(KEY_PUBLIC_PORT, 8444)
         set(v) = edit { putInt(KEY_PUBLIC_PORT, v.coerceIn(1, 65535)) }
+
+    // ---- recording upload -------------------------------------------------
+
+    /**
+     * Upload recordings to an SSH server. Off by default: many setups prune
+     * and collect files with a script on the server instead.
+     */
+    var uploadEnabled: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_ENABLED, false)
+        set(v) = edit { putBoolean(KEY_UPLOAD_ENABLED, v) }
+
+    var uploadHost: String
+        get() = sp.getString(KEY_UPLOAD_HOST, "")!!.trim()
+        set(v) = edit { putString(KEY_UPLOAD_HOST, v.trim()) }
+
+    var uploadPort: Int
+        get() = sp.getInt(KEY_UPLOAD_PORT, 22)
+        set(v) = edit { putInt(KEY_UPLOAD_PORT, v.coerceIn(1, 65535)) }
+
+    var uploadUser: String
+        get() = sp.getString(KEY_UPLOAD_USER, "")!!.trim()
+        set(v) = edit { putString(KEY_UPLOAD_USER, v.trim()) }
+
+    /** "password" or "key". */
+    var uploadAuth: String
+        get() = sp.getString(KEY_UPLOAD_AUTH, "key")!!
+        set(v) = edit { putString(KEY_UPLOAD_AUTH, if (v == "password") "password" else "key") }
+
+    /** The camera's own folder on the server. Never shared with another camera. */
+    var uploadDir: String
+        get() = sp.getString(KEY_UPLOAD_DIR, "")!!.trim().trimEnd('/')
+        set(v) = edit { putString(KEY_UPLOAD_DIR, v.trim().trimEnd('/')) }
+
+    var uploadVideos: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_VIDEOS, true)
+        set(v) = edit { putBoolean(KEY_UPLOAD_VIDEOS, v) }
+
+    var uploadStills: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_STILLS, true)
+        set(v) = edit { putBoolean(KEY_UPLOAD_STILLS, v) }
+
+    /** Upload throttle in kilobytes per second; 0 is unlimited. */
+    var uploadRateKbps: Int
+        get() = sp.getInt(KEY_UPLOAD_RATE, 0)
+        set(v) = edit { putInt(KEY_UPLOAD_RATE, v.coerceIn(0, 100_000)) }
+
+    /** Let the phone delete old files on the server after an upload. */
+    var uploadRetainEnabled: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_RETAIN, false)
+        set(v) = edit { putBoolean(KEY_UPLOAD_RETAIN, v) }
+
+    /** Delete remote files older than this; 0 turns the age limit off. */
+    var uploadRetainDays: Int
+        get() = sp.getInt(KEY_UPLOAD_RETAIN_DAYS, 30)
+        set(v) = edit { putInt(KEY_UPLOAD_RETAIN_DAYS, v.coerceIn(0, 36500)) }
+
+    /** Keep the remote folder under this many gigabytes; 0 turns the size limit off. */
+    var uploadRetainGb: Int
+        get() = sp.getInt(KEY_UPLOAD_RETAIN_GB, 20)
+        set(v) = edit { putInt(KEY_UPLOAD_RETAIN_GB, v.coerceIn(0, 1_000_000)) }
+
+    var uploadSubdirYear: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_YEAR, false)
+        set(v) = edit { putBoolean(KEY_UPLOAD_YEAR, v) }
+
+    var uploadSubdirMonth: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_MONTH, false)
+        set(v) = edit { putBoolean(KEY_UPLOAD_MONTH, v) }
+
+    var uploadSubdirDay: Boolean
+        get() = sp.getBoolean(KEY_UPLOAD_DAY, false)
+        set(v) = edit { putBoolean(KEY_UPLOAD_DAY, v) }
+
+    /** SHA-256 fingerprint of the pinned SSH host key; blank until trusted. */
+    var uploadHostKey: String
+        get() = sp.getString(KEY_UPLOAD_HOST_KEY, "")!!
+        set(v) = edit { putString(KEY_UPLOAD_HOST_KEY, v.trim()) }
+
+    /** "name|size" of the videos already uploaded. */
+    fun uploadedKeys(): Set<String> = sp.getStringSet(KEY_UPLOAD_DONE, emptySet()) ?: emptySet()
+
+    @Synchronized
+    fun markUploaded(key: String) {
+        val next = HashSet(uploadedKeys())
+        next.add(key)
+        edit { putStringSet(KEY_UPLOAD_DONE, next) }
+    }
+
+    @Synchronized
+    fun forgetUploaded(key: String) {
+        val next = HashSet(uploadedKeys())
+        if (!next.remove(key)) return
+        edit { putStringSet(KEY_UPLOAD_DONE, next) }
+    }
+
+    /** Save the upload password (blank clears it). */
+    fun setUploadPassword(v: String) = putSecret(KEY_UPLOAD_PASSWORD, v)
+    fun uploadPassword(): String? = getSecret(KEY_UPLOAD_PASSWORD)
+    fun hasUploadPassword(): Boolean = sp.getString(KEY_UPLOAD_PASSWORD, "").orEmpty().isNotEmpty()
+
+    fun setUploadPrivateKey(v: String) = putSecret(KEY_UPLOAD_KEY, v)
+    fun uploadPrivateKey(): String? = getSecret(KEY_UPLOAD_KEY)
+    fun hasUploadPrivateKey(): Boolean = sp.getString(KEY_UPLOAD_KEY, "").orEmpty().isNotEmpty()
+
+    fun setUploadPassphrase(v: String) = putSecret(KEY_UPLOAD_PASSPHRASE, v)
+    fun uploadPassphrase(): String? = getSecret(KEY_UPLOAD_PASSPHRASE)
+    fun hasUploadPassphrase(): Boolean = sp.getString(KEY_UPLOAD_PASSPHRASE, "").orEmpty().isNotEmpty()
+
+    fun clearUploadSecrets() {
+        edit {
+            remove(KEY_UPLOAD_PASSWORD)
+            remove(KEY_UPLOAD_KEY)
+            remove(KEY_UPLOAD_PASSPHRASE)
+        }
+    }
+
+    // The credentials are encrypted with a key the Android Keystore keeps
+    // outside the app's storage. A Keystore reset (or a backup restored to a
+    // different phone) makes them unreadable; the page then asks for them
+    // again instead of silently failing to authenticate.
+    private fun putSecret(key: String, value: String) {
+        if (value.isEmpty()) {
+            edit { remove(key) }
+            return
+        }
+        val enc = encryptSecret(value)
+        if (enc == null) {
+            Log.w("andWebCam", "could not encrypt an upload credential")
+            return
+        }
+        edit { putString(key, enc) }
+    }
+
+    private fun getSecret(key: String): String? {
+        val stored = sp.getString(key, "") ?: ""
+        if (stored.isEmpty()) return null
+        return decryptSecret(stored)
+    }
+
+    private fun uploadSecretKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore")
+        ks.load(null)
+        (ks.getEntry(UPLOAD_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        kg.init(
+            KeyGenParameterSpec.Builder(
+                UPLOAD_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return kg.generateKey()
+    }
+
+    private fun encryptSecret(value: String): String? = try {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, uploadSecretKey())
+        Base64.encodeToString(c.iv + c.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    } catch (e: Exception) {
+        Log.w("andWebCam", "upload credential encryption failed: ${e.message}")
+        null
+    }
+
+    private fun decryptSecret(stored: String): String? = try {
+        val raw = Base64.decode(stored, Base64.NO_WRAP)
+        if (raw.size < 29) null else {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, uploadSecretKey(), GCMParameterSpec(128, raw, 0, 12))
+            String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+        }
+    } catch (e: Exception) {
+        Log.w("andWebCam", "upload credential decryption failed: ${e.message}")
+        null
+    }
+
+    private const val UPLOAD_KEY_ALIAS = "andwebcam-upload"
 
     // ---- admin credentials ------------------------------------------------
 

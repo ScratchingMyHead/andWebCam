@@ -46,7 +46,8 @@ object WebUi {
  .panel h2:first-child { margin-top:0 }
  .row { margin:9px 0; display:flex; flex-direction:column; gap:4px }
  label { font-size:13px; color:#bbb }
- select,input[type=text],input[type=password],input[type=number] { background:#0d0d0d; color:#eee; border:1px solid #333; border-radius:6px; padding:7px }
+ select,input[type=text],input[type=password],input[type=number],textarea { background:#0d0d0d; color:#eee; border:1px solid #333; border-radius:6px; padding:7px }
+ textarea { font-family:monospace; font-size:12px; min-height:90px; resize:vertical }
  input[type=range] { width:100% }
  button { background:#2b6cb0; color:#fff; border:0; border-radius:6px; padding:9px 12px; cursor:pointer; font-size:13px }
  button.secondary { background:#333 }
@@ -82,6 +83,10 @@ object WebUi {
  .vrow { display:flex; align-items:center; gap:8px; margin:7px 0 }
  .vname { flex:1; font-family:monospace; font-size:12px; color:#dde; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
  .vmeta { font-size:11px; color:#889; white-space:nowrap }
+ .vmeta .vsize { color:inherit }
+ .vmeta .vsize.wait { color:#c08080 }
+ .vmeta .vsize.done { color:#85ad85 }
+ .vrel { font-size:11px; color:#667; white-space:nowrap }
  .vrow button { padding:5px 9px; font-size:12px }
  .vrow button svg, .vrow a svg { width:13px; height:13px; display:block; margin:0 auto; fill:currentColor }
  #zones { position:absolute; z-index:3; pointer-events:none }
@@ -124,18 +129,36 @@ object WebUi {
  .mbox p:first-of-type { margin-top:12px }
  .mbox code { background:#0d0d0d; padding:2px 4px; border-radius:4px; font-size:11px; word-break:break-all }
  .mbox a { color:#7cc4ff }
- .recplayer { position:absolute; inset:0; z-index:10; background:#000d; display:flex; flex-direction:column; padding:8px; box-sizing:border-box }
- .recplayer .rpbar { display:flex; align-items:center; gap:8px; margin-bottom:6px; color:#eee }
+ .recplayer { position:absolute; inset:0; z-index:10; background:#000d; display:flex; flex-direction:column; box-sizing:border-box }
+ .recplayer .rpbar { position:absolute; top:0; left:0; right:0; z-index:2; display:flex; align-items:center; gap:8px; padding:8px; color:#eee; background:linear-gradient(rgba(0,0,0,.75), rgba(0,0,0,0)) }
  .recplayer .rpbar span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px }
- .recplayer a { display:inline-flex; align-items:center; background:#333; color:#fff; border-radius:6px; padding:6px 11px; font-size:12px; text-decoration:none }
+ .recplayer .rpbar .vrel, .recplayer .rpbar #recPlayerRel { flex:0 0 auto; overflow:visible }
+ .recplayer button:not(.paneClose) { display:inline-flex; align-items:center; justify-content:center; background:#333; color:#fff; border:0; border-radius:6px; padding:6px 9px; font-size:12px; flex:0 0 auto }
+ .recplayer button:not(.paneClose):hover { background:#3d3d3d }
+ .recplayer button:not(.paneClose):disabled { opacity:.4; background:#333 }
+ .recplayer button:not(.paneClose) svg { width:13px; height:13px; display:block; fill:currentColor }
+ .recplayer a { display:inline-flex; align-items:center; background:#333; color:#fff; border-radius:6px; padding:6px 9px; font-size:12px; text-decoration:none; flex:0 0 auto }
  .recplayer a:hover { background:#3d3d3d }
- .recplayer video { flex:1; min-height:0; width:100%; display:block; background:#000; object-fit:contain }
+ .recplayer a svg { width:13px; height:13px; display:block; fill:currentColor }
+ .rpfit { position:absolute; inset:0; display:flex; align-items:center; justify-content:center }
+ .rpvidwrap { position:relative; flex:0 0 auto; background:#000 }
+ .recplayer video { display:block; width:100%; height:100%; background:#000; object-fit:contain }
+ .rptransport { position:absolute; bottom:0; left:0; right:0; z-index:2; display:flex; align-items:center; gap:9px; padding:10px 8px 8px; background:linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.75)) }
+ .recplayer .rpbar, .recplayer .rptransport { transition:opacity .25s }
+ .recplayer.rpidle .rpbar, .recplayer.rpidle .rptransport { opacity:0; pointer-events:none }
+ .recplayer.rpidle { cursor:none }
+ .rptrack { position:relative; flex:1; height:15px; cursor:pointer; touch-action:none }
+ .rptrack::before { content:''; position:absolute; left:0; right:0; top:6px; height:3px; border-radius:2px; background:#3a3a3a }
+ .rpfill { position:absolute; left:0; top:6px; height:3px; border-radius:2px; background:#7cc4ff; width:0 }
+ .rpmark { position:absolute; top:0; width:2px; height:15px; margin-left:-1px; background:#ffd54f; border-radius:1px; pointer-events:none }
+ .rptime { font-size:11px; color:#9ab; white-space:nowrap; font-variant-numeric:tabular-nums }
  #recList { max-height:320px; overflow-y:auto; border:1px solid #222; border-radius:6px; padding-right:2px }
  .vrow.playing { background:#2b2b2b; border-radius:6px }
  #recPlay { width:100%; margin:9px 0 0; background:#000 }
  .panel a { color:#7cc4ff }
  .foot { color:#556; font-size:11px; text-align:right; padding:6px 4px 0; font-family:monospace }
  .check { display:flex; align-items:center; gap:8px; font-size:13px; color:#bbb }
+ .inlinechecks { display:flex; gap:16px; flex-wrap:wrap }
  .masked { -webkit-text-security: disc }
  .certbox { margin:10px 0; border:1px solid #222; border-radius:6px; padding:7px 9px }
  .certbox summary { cursor:pointer; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#8ab }
@@ -179,11 +202,29 @@ object WebUi {
       <div id="stopped" class="overlay hidden"><div>Streaming is stopped</div><div id="stoppedHint" style="font-size:12px"></div></div>
       <div id="recPlayerOverlay" class="recplayer hidden">
         <div class="rpbar">
+          <button id="recPrev" class="secondary" title="Previous" aria-label="Previous video"></button>
+          <button id="recNext" class="secondary" title="Next" aria-label="Next video"></button>
+          <button id="recMotion" class="hidden" title="Jump to where the motion started" aria-label="Jump to the motion"></button>
           <span id="recPlayerName">Video</span>
-          <a id="recPlayerDl" href="#" download>Download</a>
+          <span id="recPlayerRel" class="vrel hidden"></span>
+          <a id="recPlayerDl" href="#" download title="Download" aria-label="Download"></a>
           <button id="recPlayerClose" class="paneClose" title="Close" aria-label="Close">&times;</button>
         </div>
-        <video id="recPlay" controls></video>
+        <div id="recFit" class="rpfit">
+          <div id="recVidWrap" class="rpvidwrap">
+            <video id="recPlay" playsinline></video>
+          </div>
+        </div>
+        <div class="rptransport">
+          <button id="rpPlay" title="Play or pause" aria-label="Play or pause"></button>
+          <div id="rpTrack" class="rptrack" title="Seek">
+            <div id="rpFill" class="rpfill"></div>
+            <div id="rpMark" class="rpmark hidden"></div>
+          </div>
+          <span id="rpTime" class="rptime">0:00 / 0:00</span>
+          <button id="rpMute" title="Mute" aria-label="Mute"></button>
+          <button id="rpFull" title="Full screen" aria-label="Full screen"></button>
+        </div>
       </div>
     </div>
     <div id="motionDebugWrap" class="dbgwrap hidden">
@@ -310,6 +351,79 @@ object WebUi {
           <button id="certIssue">Renew certificate</button>
         </div>
         <p class="hint" id="certMsg"></p>
+      </details>
+
+      <details class="certbox">
+        <summary>Upload recordings</summary>
+        <div class="row"><label class="check"><input id="s_upenable" type="checkbox"> Upload finished recordings to an SSH server</label></div>
+        <div class="row">
+          <label>Server</label>
+          <input id="s_uphost" type="text" spellcheck="false" placeholder="server.example.com">
+        </div>
+        <div class="row">
+          <label>Port</label>
+          <input id="s_upport" type="number" min="1" max="65535">
+        </div>
+        <div class="row">
+          <label>User</label>
+          <input id="s_upuser" type="text" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="row">
+          <label>Sign in with</label>
+          <select id="s_upauth">
+            <option value="key">Private key</option>
+            <option value="password">Password</option>
+          </select>
+        </div>
+        <div class="row up-pass">
+          <label>Password</label>
+          <input id="s_uppass" type="password" autocomplete="new-password">
+        </div>
+        <div class="row up-key">
+          <label>Private key (paste the whole file)</label>
+          <textarea id="s_upkey" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+        </div>
+        <div class="row up-key">
+          <label>Key passphrase (blank if none)</label>
+          <input id="s_upphrase" type="password" autocomplete="new-password">
+        </div>
+        <div class="row">
+          <label>This camera's own folder on the server</label>
+          <input id="s_updir" type="text" spellcheck="false" placeholder="/var/local/andWebCam/cam2">
+        </div>
+        <div class="row">
+          <label class="check"><input id="s_upvideo" type="checkbox"> Upload videos</label>
+          <label class="check"><input id="s_upstill" type="checkbox"> Upload the still that started each motion recording</label>
+        </div>
+        <div class="row">
+          <label>Upload speed limit, KB/s (0 = unlimited)</label>
+          <input id="s_uprate" type="number" min="0" max="100000">
+        </div>
+        <div class="row">
+          <label>Date folders</label>
+          <div class="inlinechecks">
+            <label class="check"><input id="s_upyear" type="checkbox"> Year</label>
+            <label class="check"><input id="s_upmonth" type="checkbox"> Month</label>
+            <label class="check"><input id="s_upday" type="checkbox"> Day</label>
+          </div>
+        </div>
+        <div class="row"><label class="check"><input id="s_upretain" type="checkbox"> Delete old files on the server after uploading</label></div>
+        <div class="row up-retain">
+          <label>Keep files for at most (days, 0 = no limit)</label>
+          <input id="s_updays" type="number" min="0">
+        </div>
+        <div class="row up-retain">
+          <label>Keep this folder under (GB, 0 = no limit)</label>
+          <input id="s_upgb" type="number" min="0">
+        </div>
+        <div class="actions">
+          <button id="upSave">Save upload settings</button>
+          <button id="upTest" class="secondary">Test connection</button>
+          <button id="upTrust" class="secondary hidden">Trust host key</button>
+          <button id="upNow" class="secondary">Upload now</button>
+        </div>
+        <p class="hint" id="v_upstatus"></p>
+        <p class="hint hidden" id="v_uphostkey"></p>
       </details>
 
       <details class="certbox">
@@ -730,7 +844,10 @@ for (var i = 0; i < scaleBtns.length; i++) {
 el('vid').ondragstart = function() { return false; };
 el('video').addEventListener('pointerdown', function(e) {
   var l = panLimits();
-  if (drawing || (l.x < 1 && l.y < 1) || !el('stopped').classList.contains('hidden')) { return; }
+  // The recording player sits on top of the picture; dragging there is its
+  // business, not panning the stream behind it.
+  if (drawing || (l.x < 1 && l.y < 1) || !el('stopped').classList.contains('hidden') ||
+      !el('recPlayerOverlay').classList.contains('hidden')) { return; }
   drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
   el('video').classList.add('grabbing');
   try { el('video').setPointerCapture(e.pointerId); } catch (err) {}
@@ -877,6 +994,170 @@ function updateCert(c) {
   el('certIssue').textContent = c.busy ? 'Renewing...' : 'Renew certificate';
 }
 
+// ---- Upload recordings ----------------------------------------------------
+// The fingerprint a test just saw, held only until the operator trusts it.
+var upTrustFingerprint = '';
+function upText(u) {
+  if (!u.enabled) { return 'Upload is off.'; }
+  var bits = [];
+  if (u.uploading) { bits.push('Uploading ' + u.uploading + '.'); }
+  if (u.pausedBattery) { bits.push('Paused: battery is below 20%.'); }
+  var pend = [];
+  if (u.pendingStills) { pend.push(u.pendingStills + ' still' + (u.pendingStills === 1 ? '' : 's')); }
+  if (u.pendingVideos) { pend.push(u.pendingVideos + ' video' + (u.pendingVideos === 1 ? '' : 's')); }
+  if (pend.length) { bits.push('Waiting: ' + pend.join(' and ') + '.'); }
+  else if (!u.uploading) { bits.push('Everything is uploaded.'); }
+  if (u.lastError) { bits.push(u.lastError); }
+  else if (u.lastSuccess) { bits.push('Last upload ' + new Date(u.lastSuccess).toLocaleString() + '.'); }
+  return bits.join(' ');
+}
+// Show only the credential the chosen method uses, and only the cleanup
+// fields when cleanup is on. Month needs Year, Day needs Month.
+function upSyncRows() {
+  var useKey = el('s_upauth').value !== 'password';
+  var pass = document.querySelectorAll('.up-pass');
+  for (var i = 0; i < pass.length; i++) { pass[i].classList.toggle('hidden', useKey); }
+  var key = document.querySelectorAll('.up-key');
+  for (var j = 0; j < key.length; j++) { key[j].classList.toggle('hidden', !useKey); }
+  el('s_upmonth').disabled = !el('s_upyear').checked;
+  el('s_upday').disabled = !el('s_upyear').checked || !el('s_upmonth').checked;
+  var retain = el('s_upretain').checked;
+  var rr = document.querySelectorAll('.up-retain');
+  for (var k = 0; k < rr.length; k++) { rr[k].classList.toggle('hidden', !retain); }
+}
+function updateUpload(u) {
+  if (document.activeElement !== el('s_upenable')) { el('s_upenable').checked = !!u.enabled; }
+  if (document.activeElement !== el('s_uphost')) { el('s_uphost').value = u.host || ''; }
+  if (document.activeElement !== el('s_upport')) { el('s_upport').value = u.port || 22; }
+  if (document.activeElement !== el('s_upuser')) { el('s_upuser').value = u.user || ''; }
+  if (document.activeElement !== el('s_upauth')) { el('s_upauth').value = u.auth || 'key'; }
+  if (document.activeElement !== el('s_updir')) { el('s_updir').value = u.dir || ''; }
+  if (document.activeElement !== el('s_upvideo')) { el('s_upvideo').checked = u.videos !== false; }
+  if (document.activeElement !== el('s_upstill')) { el('s_upstill').checked = u.stills !== false; }
+  if (document.activeElement !== el('s_uprate')) { el('s_uprate').value = u.rateKbps || 0; }
+  if (document.activeElement !== el('s_upyear')) { el('s_upyear').checked = !!u.subdirYear; }
+  if (document.activeElement !== el('s_upmonth')) { el('s_upmonth').checked = !!u.subdirMonth; }
+  if (document.activeElement !== el('s_upday')) { el('s_upday').checked = !!u.subdirDay; }
+  if (document.activeElement !== el('s_upretain')) { el('s_upretain').checked = !!u.retainEnabled; }
+  if (document.activeElement !== el('s_updays')) { el('s_updays').value = u.retainDays || 0; }
+  if (document.activeElement !== el('s_upgb')) { el('s_upgb').value = u.retainGb || 0; }
+  if (!el('s_uppass').value) {
+    el('s_uppass').placeholder = u.hasPassword ? 'Saved - leave blank to keep' : 'Password';
+  }
+  if (!el('s_upkey').value) {
+    el('s_upkey').placeholder = u.hasKey ? 'Saved - leave blank to keep' : '-----BEGIN OPENSSH PRIVATE KEY-----';
+  }
+  if (!el('s_upphrase').value) {
+    el('s_upphrase').placeholder = u.hasPassphrase ? 'Saved - leave blank to keep' : 'Key passphrase (blank if none)';
+  }
+  upSyncRows();
+  el('v_upstatus').textContent = upText(u);
+  el('v_upstatus').style.color = u.lastError ? '#f66' : (u.pausedBattery ? '#fa0' : '#888');
+  el('v_uphostkey').classList.toggle('hidden', !upTrustFingerprint);
+  el('upTrust').classList.toggle('hidden', !upTrustFingerprint);
+}
+el('s_upauth').onchange = upSyncRows;
+el('s_upyear').onchange = upSyncRows;
+el('s_upmonth').onchange = upSyncRows;
+el('s_upretain').onchange = upSyncRows;
+el('upSave').onclick = function() {
+  var o = {
+    uploadEnabled: el('s_upenable').checked,
+    uploadHost: el('s_uphost').value.trim(),
+    uploadPort: el('s_upport').value,
+    uploadUser: el('s_upuser').value.trim(),
+    uploadAuth: el('s_upauth').value,
+    uploadDir: el('s_updir').value.trim(),
+    uploadVideos: el('s_upvideo').checked,
+    uploadStill: el('s_upstill').checked,
+    uploadRateKbps: el('s_uprate').value,
+    uploadSubdirYear: el('s_upyear').checked,
+    uploadSubdirMonth: el('s_upmonth').checked,
+    uploadSubdirDay: el('s_upday').checked,
+    uploadRetainEnabled: el('s_upretain').checked,
+    uploadRetainDays: el('s_updays').value,
+    uploadRetainGb: el('s_upgb').value
+  };
+  // A blank secret means "keep the saved one", so it is never sent as empty.
+  var pass = el('s_uppass').value;
+  var key = el('s_upkey').value;
+  var phrase = el('s_upphrase').value;
+  if (pass) { o.uploadPassword = pass; }
+  if (key) { o.uploadPrivateKey = key; }
+  if (phrase) { o.uploadPassphrase = phrase; }
+  var b = this;
+  b.disabled = true;
+  post('/api/settings', o).then(function(r) {
+    b.disabled = false;
+    if (r.ok === false) {
+      el('v_upstatus').textContent = 'Not authorized';
+      el('v_upstatus').style.color = '#f66';
+      return;
+    }
+    el('s_uppass').value = '';
+    el('s_upkey').value = '';
+    el('s_upphrase').value = '';
+    el('v_upstatus').textContent = 'Saved.';
+    el('v_upstatus').style.color = '#888';
+    setTimeout(refresh, 300);
+  }).catch(function() { b.disabled = false; });
+};
+el('upTest').onclick = function() {
+  var b = this;
+  b.disabled = true;
+  el('v_upstatus').textContent = 'Connecting...';
+  el('v_upstatus').style.color = '#888';
+  post('/api/upload/test', {}).then(function(r) {
+    b.disabled = false;
+    if (r.ok) {
+      upTrustFingerprint = '';
+      el('upTrust').classList.add('hidden');
+      el('v_upstatus').textContent = r.message || 'Connected.';
+      el('v_upstatus').style.color = '#888';
+      el('v_uphostkey').classList.add('hidden');
+    } else {
+      if (r.needTrust && r.fingerprint) {
+        upTrustFingerprint = r.fingerprint;
+        el('upTrust').classList.remove('hidden');
+        el('v_uphostkey').textContent = 'Host key ' + upTrustFingerprint +
+          '. Trust it only if it matches the server.';
+      }
+      el('v_upstatus').textContent = r.error || 'Connection failed.';
+      el('v_upstatus').style.color = '#f66';
+    }
+  }).catch(function() {
+    b.disabled = false;
+    el('v_upstatus').textContent = 'Connection failed.';
+    el('v_upstatus').style.color = '#f66';
+  });
+};
+el('upTrust').onclick = function() {
+  var b = this;
+  var fp = upTrustFingerprint;
+  if (!fp) { return; }
+  b.disabled = true;
+  post('/api/upload/trust', { fingerprint: fp }).then(function(r) {
+    b.disabled = false;
+    if (!r.ok) {
+      el('v_upstatus').textContent = r.error || 'Could not trust the host key.';
+      el('v_upstatus').style.color = '#f66';
+      return;
+    }
+    upTrustFingerprint = '';
+    el('upTrust').classList.add('hidden');
+    el('v_uphostkey').textContent = '';
+    el('v_uphostkey').classList.add('hidden');
+    el('upTest').click();
+  }).catch(function() { b.disabled = false; });
+};
+el('upNow').onclick = function() {
+  var b = this;
+  b.disabled = true;
+  post('/api/upload/now', {}).then(function() {
+    setTimeout(function() { b.disabled = false; refresh(); }, 800);
+  }).catch(function() { b.disabled = false; });
+};
+
 // A password manager sees a write to a password input as a possible password
 // change. Only write these fields when the value really changed, and never
 // while the user is typing in one.
@@ -981,6 +1262,7 @@ function refresh() {
       (pf.connected ? ('Connected as ' + (pf.id || 'guest') + '.') :
         ('Not connected' + (pf.error ? ': ' + pf.error : '') + '.'));
     updateCert(s.cert || {});
+    updateUpload(s.upload || {});
   }).catch(function() {
     el('i_state').textContent = 'unreachable';
   });
@@ -1363,6 +1645,9 @@ var recListKey = '';
 var motionDbgKey = -1;
 var motionSince = 0;
 var recPlaying = null;
+// Pre-roll per recording, from /api/record/list, and the one playing now.
+var recPreRolls = {};
+var recPreRoll = 0;
 var recNoteSeen = null;
 var recNoteArmed = false;
 // Glyphs for the video rows: a record dot's worth of pixels each, and they
@@ -1371,6 +1656,59 @@ var ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.1 12.
 var ICON_STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.2"/></svg>';
 var ICON_BIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 1.6h3.6v1.1h3.6v1.5H2.6V2.7h3.6zM3.5 5.5h9l-.7 8.9H4.2z"/></svg>';
 var ICON_DOWN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.2 1.8h1.6v5l2.1-2.1 1.1 1.1L8 9.9 4 5.8l1.1-1.1 2.1 2.1z"/><path d="M2.8 11.2h10.4v1.5H2.8z"/></svg>';
+var ICON_PREV = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.4 2.4 4.8 8l5.6 5.6 1.2-1.2L7.2 8l4.4-4.4z"/></svg>';
+var ICON_NEXT = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.6 2.4 11.2 8l-5.6 5.6-1.2-1.2L8.8 8 4.4 3.6z"/></svg>';
+var ICON_PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8h2.6v10.4H4.2zM9.2 2.8h2.6v10.4H9.2z"/></svg>';
+var ICON_SOUND = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.4 2.2 4.8 5.2H2.4v5.6h2.4l3.6 3z"/><path d="M10.8 5.2a4 4 0 0 1 0 5.6l-1-1a2.6 2.6 0 0 0 0-3.6z"/></svg>';
+var ICON_MUTED = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.4 2.2 4.8 5.2H2.4v5.6h2.4l3.6 3z"/><path d="m10.4 5.8 3.6 4.4M14 5.8l-3.6 4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+var ICON_FULL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 2.8h3.8v1.5H4.3v2.3H2.8zM9.4 2.8h3.8v3.8h-1.5V4.3H9.4zM2.8 9.4h1.5v2.3h2.3v1.5H2.8zM11.7 9.4h1.5v3.8H9.4v-1.5h2.3z"/></svg>';
+// The motion pane's triangle, so the jump reads as "the motion thing".
+var ICON_MOTION = '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="8 5 16 5 20 19 4 19"/></svg>';
+// The name carries what started the recording and when: "zone2-20261208-
+// 154238.mp4". The digits are the phone's clock, so they are shown as they
+// are, not shifted by the browser's timezone.
+function recParseName(name) {
+  var m = /^([a-z]+\d*)-(\d{8})-(\d{6})\.(mp4|jpg)$/.exec(name || '');
+  if (!m) { return null; }
+  return {
+    who: m[1],
+    when: new Date(+m[2].slice(0, 4), +m[2].slice(4, 6) - 1, +m[2].slice(6, 8),
+      +m[3].slice(0, 2), +m[3].slice(2, 4), +m[3].slice(4, 6)),
+  };
+}
+// What started it, in words: zones by number, sessions started by hand as
+// manual. The zone number is the useful half; the file name still has it all.
+function recWho(parsed) {
+  if (!parsed) { return ''; }
+  if (parsed.who === 'video') { return 'manual'; }
+  return parsed.who.replace('zone', 'zone ');
+}
+function recFmtWhen(d) {
+  var opts = { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' };
+  if (d.getFullYear() !== new Date().getFullYear()) { opts.year = 'numeric'; }
+  return d.toLocaleString(undefined, opts);
+}
+// The list rows get the compact form: no weekday, no "ago", so the pane
+// stays narrow and the player keeps the roomy label.
+function recFmtWhenShort(d) {
+  var opts = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' };
+  if (d.getFullYear() !== new Date().getFullYear()) { opts.year = 'numeric'; }
+  return d.toLocaleString(undefined, opts);
+}
+var recRtf = null;
+try { recRtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'long' }); } catch (e) {}
+function recRelText(d) {
+  var s = Math.round((Date.now() - d.getTime()) / 1000);
+  if (s < 0) { s = 0; }
+  if (s < 60) { return 'just now'; }
+  if (!recRtf) { return ''; }
+  if (s < 3600) { return recRtf.format(-Math.floor(s / 60), 'minute'); }
+  if (s < 86400) { return recRtf.format(-Math.floor(s / 3600), 'hour'); }
+  var days = Math.floor(s / 86400);
+  if (days < 14) { return recRtf.format(-days, 'day'); }
+  if (days < 63) { return recRtf.format(-Math.floor(days / 7), 'week'); }
+  return recRtf.format(-Math.floor(days / 30.44), 'month');
+}
 function recFmtSize(b) {
   if (b == null || b === undefined || isNaN(b)) { return '-'; }
   if (b < 1024) { return b + ' B'; }
@@ -1410,9 +1748,12 @@ function recMsg(text) {
 function recStopPlayer() {
   var v = el('recPlay');
   try { v.pause(); } catch (e) {}
+  if (document.fullscreenElement && document.exitFullscreen) { document.exitFullscreen().catch(function() {}); }
   v.removeAttribute('src');
   el('recPlayerOverlay').classList.add('hidden');
+  rpChrome(true);
   recPlaying = null;
+  recPreRoll = 0;
   updatePlayButtons();
 }
 // Keep each row's icon and highlight in step with what is playing in the
@@ -1431,8 +1772,21 @@ function updatePlayButtons() {
 
 function recPlay(name) {
   recPlaying = name;
+  recPreRoll = recPreRolls[name] || 0;
   updatePlayButtons();
-  el('recPlayerName').textContent = name;
+  var parsed = recParseName(name);
+  el('recPlayerName').textContent = parsed
+    ? [recWho(parsed), recFmtWhen(parsed.when)].filter(Boolean).join(' · ')
+    : name;
+  el('recPlayerName').title = name;
+  var rel = el('recPlayerRel');
+  if (parsed) {
+    rel.dataset.stamp = name;
+    rel.textContent = recRelText(parsed.when);
+    rel.classList.remove('hidden');
+  } else {
+    rel.classList.add('hidden');
+  }
   var dl = el('recPlayerDl');
   dl.href = '/video/file/' + encodeURIComponent(name);
   dl.download = name;
@@ -1442,6 +1796,125 @@ function recPlay(name) {
   // form is still accepted for links made before this.
   v.src = '/video/file/' + encodeURIComponent(name);
   v.play().catch(function() {});
+  rpUpdate();
+  recStepButtons();
+}
+
+// ---- Next and previous in the player --------------------------------------
+// The list is newest first, so "next" walks down it to older recordings and
+// "previous" back up. The buttons only need the row names, which the list
+// holds in order.
+function recRowNames() {
+  var rows = el('recList').querySelectorAll('.vrow');
+  var out = [];
+  for (var i = 0; i < rows.length; i++) { out.push(rows[i].dataset.name); }
+  return out;
+}
+function recStepButtons() {
+  var names = recRowNames();
+  var i = recPlaying ? names.indexOf(recPlaying) : -1;
+  // Next means forward in time: a newer recording, which sits higher in the
+  // newest-first list. Prev walks back to older ones.
+  el('recNext').disabled = i <= 0;
+  el('recPrev').disabled = i < 0 || i >= names.length - 1;
+}
+function recStep(dir) {
+  var names = recRowNames();
+  if (!names.length) { return; }
+  var i = recPlaying ? names.indexOf(recPlaying) : -1;
+  if (i < 0) { return; }
+  var j = i - dir;
+  if (j < 0 || j >= names.length) { return; }
+  recPlay(names[j]);
+  recScrollToPlaying();
+}
+
+/**
+ * The playing row keeps three rows of clear space above and below it in the
+ * list, so the neighbours you are about to step into are already on screen.
+ * A list shorter than that cannot manage it; the clamps keep it in range.
+ */
+function recScrollToPlaying() {
+  var list = el('recList');
+  var row = list.querySelector('.vrow.playing');
+  if (!row) { return; }
+  var margin = 3 * (row.offsetHeight + 14);   // row height plus its 7px top and bottom margins
+  var posTop = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  var posBot = posTop + row.offsetHeight;
+  var max = Math.max(0, list.scrollHeight - list.clientHeight);
+  var want = null;
+  if (posTop < margin) { want = list.scrollTop + posTop - margin; }
+  else if (posBot > list.clientHeight - margin) { want = list.scrollTop + posBot - list.clientHeight + margin; }
+  if (want == null) { return; }
+  list.scrollTop = Math.max(0, Math.min(max, want));
+}
+
+// ---- The transport bar -----------------------------------------------------
+// The video's own controls keep their clock at 0 = first pre-roll frame, but
+// their seek slider does not span the video's width (Firefox runs it between
+// the play button and the time readout), so a marker over the picture can
+// never be lined up with it. This strip is the player's own ruler: 0% is the
+// first frame, 100% the last, and the motion marker is a plain percentage of
+// it, so strip, marker and the time readout cannot disagree.
+function rpFmt(t) {
+  if (!isFinite(t) || t < 0) { t = 0; }
+  t = Math.floor(t);
+  var s = t % 60, m = Math.floor(t / 60) % 60, h = Math.floor(t / 3600);
+  var ss = (s < 10 ? '0' : '') + s, mm = (m < 10 ? '0' : '') + m;
+  return h ? h + ':' + mm + ':' + ss : m + ':' + ss;
+}
+function rpUpdate() {
+  var v = el('recPlay');
+  var dur = v.duration || 0;
+  var cur = dur ? v.currentTime : 0;
+  el('rpFill').style.width = (dur ? (cur / dur * 100) : 0) + '%';
+  el('rpTime').textContent = rpFmt(cur) + ' / ' + rpFmt(dur);
+  el('rpPlay').innerHTML = v.paused ? ICON_PLAY : ICON_PAUSE;
+  el('rpMute').innerHTML = v.muted ? ICON_MUTED : ICON_SOUND;
+  var mark = el('rpMark');
+  var on = recPreRoll > 0 && dur > recPreRoll + 0.25;
+  el('recMotion').classList.toggle('hidden', !on);
+  mark.classList.toggle('hidden', !on);
+  if (on) { mark.style.left = (recPreRoll / dur * 100) + '%'; }
+}
+function rpToggle() {
+  var v = el('recPlay');
+  // play() on a clip that ran to the end starts it again from the beginning.
+  if (v.paused) { v.play().catch(function() {}); } else { v.pause(); }
+}
+var rpDragging = false;
+function rpSeekTo(x) {
+  var v = el('recPlay'), r = el('rpTrack').getBoundingClientRect();
+  var frac = r.width ? (x - r.left) / r.width : 0;
+  if (frac < 0) { frac = 0; }
+  if (frac > 1) { frac = 1; }
+  if (v.duration) { v.currentTime = frac * v.duration; rpUpdate(); }
+}
+
+/**
+ * The wrap around the video is given the largest rectangle with the video's
+ * own ratio that fits the space. The bars float over the picture and get out
+ * of its way while it plays, so the space they would have stolen is picture.
+ */
+function rpFit() {
+  var v = el('recPlay'), fit = el('recFit'), wrap = el('recVidWrap');
+  var vw = v.videoWidth, vh = v.videoHeight;
+  var aw = fit.clientWidth, ah = fit.clientHeight;
+  if (!vw || !vh || !aw || !ah) { return; }
+  var w = Math.min(aw, ah * vw / vh);
+  wrap.style.width = Math.floor(w) + 'px';
+  wrap.style.height = Math.floor(w * vh / vw) + 'px';
+}
+
+// The top bar and the transport fade out while a clip is playing and come
+// back at the first movement of the mouse, or as soon as it is paused.
+var rpIdleTimer = 0;
+function rpChrome(show) {
+  clearTimeout(rpIdleTimer);
+  el('recPlayerOverlay').classList.toggle('rpidle', !show);
+  if (show && !el('recPlay').paused) {
+    rpIdleTimer = setTimeout(function() { rpChrome(false); }, 2500);
+  }
 }
 function recRefresh() {
   if (!(window.S && window.S.admin)) { return; }
@@ -1478,12 +1951,17 @@ function recRefresh() {
         recMB1(d.used) + ' MB (' +
         (d.cap ? ((d.used || 0) / d.cap * 100).toFixed(1) : '0.0') + '%)';
     var vids = d.videos || [];
-    var key = vids.map(function(v) { return v.name + ':' + v.size; }).join('|');
+    recPreRolls = {};
+    for (var r = 0; r < vids.length; r++) {
+      if (vids[r].preRoll > 0) { recPreRolls[vids[r].name] = vids[r].preRoll; }
+    }
+    var key = vids.map(function(v) { return v.name + ':' + v.size + ':' + (v.uploaded ? '1' : '0'); }).join('|');
     // The player lives in a modal now, so rebuilding never touches it. Only
     // rebuild when the list really changed, and keep the scroll position
     // anchored to the selected row so you do not lose your place.
     if (document.fullscreenElement || document.webkitFullscreenElement || key === recListKey) {
       updatePlayButtons();
+      recStepButtons();
       return;
     }
     recListKey = key;
@@ -1506,6 +1984,7 @@ function recRefresh() {
       return;
     }
     // Newest first: the one just recorded is the one being looked for.
+    var upOn = !!(S.upload && S.upload.enabled && S.upload.videos);
     var rows = [];
     vids.slice().reverse().forEach(function(v) {
       var row = document.createElement('div');
@@ -1513,11 +1992,24 @@ function recRefresh() {
       row.dataset.name = v.name;
       var name = document.createElement('span');
       name.className = 'vname';
-      name.textContent = v.name;
       name.title = v.name;
+      var parsed = recParseName(v.name);
+      name.textContent = parsed ? recFmtWhenShort(parsed.when) : v.name;
       var meta = document.createElement('span');
       meta.className = 'vmeta';
-      meta.textContent = [recFmtDur(v.seconds), recFmtSize(v.size)].filter(Boolean).join(' · ');
+      // The size carries the upload state: a subdued red while it is still
+      // waiting, green once it is on the server. Only while uploads are on,
+      // because otherwise the colours would mean nothing.
+      var head = [recWho(parsed), recFmtDur(v.seconds)].filter(Boolean).join(' · ');
+      meta.textContent = head ? head + ' · ' : '';
+      var size = document.createElement('span');
+      size.className = 'vsize';
+      size.textContent = recFmtSize(v.size);
+      if (upOn) {
+        size.classList.add(v.uploaded ? 'done' : 'wait');
+        size.title = v.uploaded ? 'Uploaded to the server' : 'Waiting to upload';
+      }
+      meta.appendChild(size);
       var play = document.createElement('button');
       play.className = 'secondary';
       play.dataset.play = v.name;
@@ -1529,12 +2021,8 @@ function recRefresh() {
         else { recPlay(v.name); }
         recRefresh();
       };
-      var dl = document.createElement('a');
-      dl.href = '/video/file/' + encodeURIComponent(v.name);
-      dl.download = v.name;
-      dl.innerHTML = ICON_DOWN;
-      dl.title = 'Download';
-      dl.setAttribute('aria-label', 'Download ' + v.name);
+      // Downloading is rare and lives in the player's bar; the rows keep
+      // play and delete.
       var del = document.createElement('button');
       del.className = 'secondary';
       del.innerHTML = ICON_BIN;
@@ -1556,7 +2044,6 @@ function recRefresh() {
       row.appendChild(name);
       row.appendChild(meta);
       row.appendChild(play);
-      row.appendChild(dl);
       row.appendChild(del);
       rows.push(row);
     });
@@ -1572,9 +2059,20 @@ function recRefresh() {
       }
     }
     updatePlayButtons();
+    recStepButtons();
   }).catch(function() {});
 }
 function recPollTick() { recRefresh(); }
+// The "(5 minutes ago)" bits age while the pane sits open; nothing else in
+// the list does, so only they are rewritten, every half minute.
+setInterval(function() {
+  if (el('recPane').classList.contains('hidden')) { return; }
+  var t = document.querySelectorAll('[data-stamp]');
+  for (var i = 0; i < t.length; i++) {
+    var parsed = recParseName(t[i].dataset.stamp);
+    if (parsed) { t[i].textContent = recRelText(parsed.when); }
+  }
+}, 30000);
 // ---- Motion activation ----------------------------------------------------
 // Zones are polygons in normalized coordinates, so they work at any
 // resolution with the aspect ratio they were drawn for. The list is polled
@@ -1582,6 +2080,8 @@ function recPollTick() { recRefresh(); }
 // and moves the live level fill on each slider.
 var motionData = null;
 var lastDetectorError = '';
+var lastBatteryPause = false;
+var lastZoneOnly = false;
 var drawing = null;             // points of the zone being drawn
 var zoneRowsBuiltFor = -1;
 
@@ -1633,6 +2133,16 @@ function motionTick() {
     for (var i = 0; i < maxes.length; i++) { maxes[i].classList.toggle('hidden', !cv); }
     var derr = d.detectorError || '';
     if (derr !== lastDetectorError) { lastDetectorError = derr; if (derr) { motionMsg(derr); } }
+    var bp = !!d.pausedBattery;
+    if (bp !== lastBatteryPause) {
+      lastBatteryPause = bp;
+      if (bp) { motionMsg('Motion paused: battery below 10%. It restarts at 20%.'); }
+    }
+    var zo = !!d.zoneOnly;
+    if (zo !== lastZoneOnly) {
+      lastZoneOnly = zo;
+      if (zo) { motionMsg('Battery low: detection limited to the zones to save power.'); }
+    }
     drawZones();
     buildZoneList(d);
     renderMotionDebug(d.events || []);
@@ -2143,9 +2653,77 @@ el('dlHelp').onclick = function(e) {
 el('dlHelpClose').onclick = function() { el('dlHelpBox').classList.add('hidden'); };
 el('dlHelpBox').onclick = function(e) { if (e.target === this) { this.classList.add('hidden'); } };
 el('recPlayerClose').onclick = function() { recStopPlayer(); };
-el('recPlayerOverlay').onclick = function(e) { if (e.target === this) { recStopPlayer(); } };
+el('recPrev').innerHTML = ICON_PREV;
+el('recNext').innerHTML = ICON_NEXT;
+el('recMotion').innerHTML = ICON_MOTION;
+el('recPlayerDl').innerHTML = ICON_DOWN;
+el('recPrev').onclick = function() { recStep(-1); };
+el('recNext').onclick = function() { recStep(1); };
+el('recMotion').onclick = function() {
+  var v = el('recPlay');
+  try { v.currentTime = recPreRoll; } catch (e) {}
+  v.play().catch(function() {});
+};
+el('rpPlay').innerHTML = ICON_PLAY;
+el('rpMute').innerHTML = ICON_SOUND;
+el('rpFull').innerHTML = ICON_FULL;
+el('rpPlay').onclick = rpToggle;
+// A click on the picture pauses or plays, the way every other player does.
+// The wrap hugs the picture, so its clicks are all picture clicks; the
+// strip's own clicks stop before here, so seeking never toggles by accident.
+el('recVidWrap').addEventListener('click', rpToggle);
+el('rpMute').onclick = function() { el('recPlay').muted = !el('recPlay').muted; };
+el('rpFull').onclick = function() {
+  if (document.fullscreenElement) { document.exitFullscreen().catch(function() {}); }
+  else if (el('recPlayerOverlay').requestFullscreen) { el('recPlayerOverlay').requestFullscreen().catch(function() {}); }
+};
+el('rpTrack').addEventListener('pointerdown', function(e) {
+  rpDragging = true;
+  try { el('rpTrack').setPointerCapture(e.pointerId); } catch (err) {}
+  rpSeekTo(e.clientX);
+});
+el('rpTrack').addEventListener('pointermove', function(e) { if (rpDragging) { rpSeekTo(e.clientX); } });
+el('rpTrack').addEventListener('pointerup', function() { rpDragging = false; });
+el('rpTrack').addEventListener('pointercancel', function() { rpDragging = false; });
+// Everything the strip shows rides on the video's own events, so the fill,
+// the readout and the icons cannot drift from what is playing.
+['timeupdate', 'durationchange', 'loadedmetadata', 'play', 'pause',
+ 'volumechange', 'seeked', 'ended'].forEach(function(ev) {
+  el('recPlay').addEventListener(ev, rpUpdate);
+});
+// The picture's box follows the metadata and the size of the space around it
+// (a pane opening or closing, a window resize, full screen).
+el('recPlay').addEventListener('loadedmetadata', rpFit);
+if (window.ResizeObserver) {
+  new ResizeObserver(function() { rpFit(); }).observe(el('recFit'));
+} else {
+  window.addEventListener('resize', rpFit);
+}
+window.addEventListener('fullscreenchange', rpFit);
+el('recPlayerOverlay').addEventListener('pointermove', function() { rpChrome(true); });
+el('recPlay').addEventListener('pause', function() { rpChrome(true); });
+// A clip that has finished stays the current one: next and previous keep
+// walking from where you are, and the row stays highlighted.
+el('recPlay').addEventListener('error', function() { recPlaying = null; });
+// Clicking anywhere outside the picture leaves the player: the dim ring
+// around it and the black beside it are all "outside", and only the picture,
+// the bars' buttons and the strip keep playing. The bars are exempt because
+// their buttons would close the player the moment their own handler ran.
+el('recPlayerOverlay').addEventListener('click', function(e) {
+  if (e.target.closest('#recVidWrap') || e.target.closest('.rpbar') || e.target.closest('.rptransport')) { return; }
+  recStopPlayer();
+});
 document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape' && !el('recPlayerOverlay').classList.contains('hidden')) { recStopPlayer(); }
+  if (el('recPlayerOverlay').classList.contains('hidden')) { return; }
+  // Escape in full screen is the browser's way out; only leave the player
+  // when the second press arrives on a normal page.
+  if (e.key === 'Escape' && !document.fullscreenElement) { recStopPlayer(); }
+  else if (e.key === ' ') { e.preventDefault(); rpToggle(); }
+  else if (e.key === 'ArrowLeft') { el('recPlay').currentTime = Math.max(0, el('recPlay').currentTime - 5); }
+  else if (e.key === 'ArrowRight') {
+    var d = el('recPlay').duration || 0;
+    el('recPlay').currentTime = Math.min(d, el('recPlay').currentTime + 5);
+  }
 });
 // The trust commands are written with the address this page is actually on,
 // so they work as pasted. The certificate itself is fetched with the page's
@@ -2206,8 +2784,6 @@ el('s_cap').onchange = function() {
     else { setTimeout(recRefresh, 250); }
   }).catch(function() {});
 };
-el('recPlay').addEventListener('ended', function() { recPlaying = null; });
-el('recPlay').addEventListener('error', function() { recPlaying = null; });
 scaleMode = scalePref() || 'fit';
 applyScale();
 refresh();
