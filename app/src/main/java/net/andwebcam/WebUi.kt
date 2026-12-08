@@ -248,7 +248,7 @@ object WebUi {
         <select id="s_res"></select>
       </div>
       <div class="row">
-        <label>Frame rate: <span id="v_fps"></span> fps</label>
+        <label>Frame rate, fps</label>
         <select id="s_fps"></select>
       </div>
       <div class="row">
@@ -339,12 +339,12 @@ object WebUi {
         </div>
         <div class="row"><label class="check"><input id="s_cstage" type="checkbox"> Use staging (test certificates)</label></div>
         <div class="row">
-          <label>HTTP challenge port <span id="v_acmeport">8080</span></label>
-          <input id="s_cport" type="number" min="1" max="65535">
+          <label>HTTP challenge port</label>
+          <input id="s_cport" type="number" min="1" max="65535" value="8080">
         </div>
         <div class="row">
-          <label>Public HTTPS port <span id="v_pubport">8444</span></label>
-          <input id="s_pport" type="number" min="1" max="65535">
+          <label>Public HTTPS port</label>
+          <input id="s_pport" type="number" min="1" max="65535" value="8444">
         </div>
         <div class="actions">
           <button id="certSave">Save certificate settings</button>
@@ -476,13 +476,13 @@ object WebUi {
 
       <h2>Storage</h2>
       <div class="row">
-        <label>Cap, percent of free space: <span id="v_capv">10</span></label>
-        <input id="s_cap" type="number" min="1" max="100" step="1">
+        <label>Cap, percent of free space</label>
+        <input id="s_cap" type="number" min="1" max="100" step="1" value="10">
       </div>
       <p class="hint" id="recSpace">Free - · cap - · used -</p>
       <div class="row">
-        <label>Recording bitrate, Mbit/s: <span id="v_bitv">auto</span></label>
-        <input id="s_bit" type="number" min="0" max="50" step="0.1">
+        <label>Recording bitrate, Mbit/s (0 = auto)</label>
+        <input id="s_bit" type="number" min="0" max="50" step="0.1" value="0">
       </div>
 
       <h2>Videos</h2>
@@ -510,13 +510,13 @@ object WebUi {
         <label class="check"><input id="s_lightgate" type="checkbox"> Reject lighting changes</label>
       </div>
       <div class="row">
-        <label>Pre-roll buffer size: <span id="v_preroll">10</span> seconds</label>
-        <input id="s_preroll" type="number" min="0" max="30" step="1">
+        <label>Pre-roll buffer size, seconds</label>
+        <input id="s_preroll" type="number" min="0" max="30" step="1" value="10">
       </div>
       <p class="hint" id="preRollHint"></p>
       <div class="row">
-        <label>Post-motion recording: <span id="v_quiet">30</span> seconds</label>
-        <input id="s_quiet" type="number" min="5" max="300" step="1">
+        <label>Post-motion recording, seconds</label>
+        <input id="s_quiet" type="number" min="5" max="300" step="1" value="30">
       </div>
       <div class="row">
         <label>Sensitivity: <span id="v_level">85</span></label>
@@ -1981,7 +1981,6 @@ function recRefresh() {
     if (capWant === null && document.activeElement !== el('s_cap')) {
       el('s_cap').value = capServer;
     }
-    el('v_capv').textContent = capWant !== null ? capWant : capServer;
     el('s_cap').disabled = !!d.recording;
     var mbps = d.bitrateMbps || 0;
     bitServer = mbps;
@@ -2002,8 +2001,6 @@ function recRefresh() {
     if (bitWant === null && !bitPending() && document.activeElement !== el('s_bit')) {
       el('s_bit').value = mbps || 0;
     }
-    var shown = bitWant !== null ? bitWant : mbps;
-    el('v_bitv').textContent = shown ? shown + ' Mbit/s' : 'auto';
     el('s_bit').disabled = !!d.recording;
     el('recSpace').textContent = d.free == null
       ? 'Free - · cap - · used - (the space of this folder cannot be measured)'
@@ -2169,9 +2166,7 @@ function motionTick() {
     // Leave a slider alone while it is being dragged: the poll would pull the
     // handle, and the number above it, back to the old configured value.
     if (document.activeElement !== el('s_quiet')) { el('s_quiet').value = d.quiet || 30; }
-    el('v_quiet').textContent = d.quiet || 30;
     if (document.activeElement !== el('s_preroll')) { el('s_preroll').value = d.preRoll || 0; }
-    el('v_preroll').textContent = d.preRoll || 0;
     var est = d.preRollEstimate || {};
     var hint = el('preRollHint');
     hint.textContent = est.message || '';
@@ -2524,20 +2519,16 @@ el('motionBtn').onclick = function() {
   }).catch(function() { b.disabled = false; motionMsg('No answer from the phone.'); });
 };
 
-el('s_quiet').oninput = function() { el('v_quiet').textContent = this.value; };
 el('s_quiet').onchange = function() {
   var v = parseInt(this.value, 10) || 30;
   v = Math.max(5, Math.min(300, v));
   this.value = v;
-  el('v_quiet').textContent = v;
   post('/api/motion/quiet', { seconds: v });
 };
-el('s_preroll').oninput = function() { el('v_preroll').textContent = this.value; };
 el('s_preroll').onchange = function() {
   var v = parseInt(this.value, 10) || 0;
   v = Math.max(0, Math.min(30, v));
   this.value = v;
-  el('v_preroll').textContent = v;
   post('/api/motion/preroll', { seconds: v });
 };
 // The trigger level is the movement magnitude a cell must show before it
