@@ -153,10 +153,15 @@ These take effect when **Apply service settings** is pressed.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Cap, percent of free space | 10 | Recordings may use this percentage of the volume's free space. Oldest videos are deleted first; a running recording stops if it cannot stay under the cap. |
+| Recording bitrate, Mbit/s | auto | The recording encoder's target rate. Automatic scales with the resolution at about a sixth of a bit per pixel per frame — 5.2 Mbit/s at 1080p 15 fps. A set rate is used as given, 0.1–50, in constant-bitrate mode so the file size follows the setting closely; encoders that cannot run CBR fall back to a looser VBR that treats the target as a hint. A change applies to recordings started afterwards, not to one that is running. |
 
 **Record** starts a file and **Stop** finishes it. The recorded file includes
 the previous 10 seconds (or whatever the pre-roll setting is) because the phone
-keeps a rolling buffer of the frames it was already streaming. With **Enable
+keeps a rolling buffer of the frames it was already streaming. Every frame
+reaches the recorder through the camera's JPEG encoder, so the **JPEG quality**
+setting bounds what any recording bitrate can keep: a low quality arrives
+blocky no matter how many bits the encoder is given, and a high quality is
+wasted if the bitrate throws the detail away again. With **Enable
 audio** on, the same window of microphone audio is encoded as a 32 kbit/s AAC
 track in the same MP4, and live sound can be used at the same time; recordings
 are silent when the setting is off. Recording needs streaming to be on;

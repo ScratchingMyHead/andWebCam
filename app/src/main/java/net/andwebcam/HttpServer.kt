@@ -108,6 +108,9 @@ class HttpServer(
         /** The recordings' share of the free space, in percent. Null on success. */
         fun setRecordingCap(percent: Int): String?
 
+        /** The H.264 target rate in Mbit/s; 0 returns it to the automatic rate. */
+        fun setRecordingBitrate(mbps: Double): String?
+
         /** Connects to the upload server and reports the result and host key. */
         fun uploadTest(): Map<String, Any?>
 
@@ -506,6 +509,17 @@ class HttpServer(
                 if (role != Role.ADMIN) unauthorized(output) else {
                     val vals = parseFlatJson(String(body))
                     val err = host.setRecordingCap(vals["percent"]?.toIntOrNull() ?: 0)
+                    respond(
+                        output, 200, "application/json",
+                        jsonBytes(mapOf("ok" to (err == null), "error" to err)),
+                    )
+                }
+            }
+
+            method == "POST" && path == "/api/record/bitrate" -> {
+                if (role != Role.ADMIN) unauthorized(output) else {
+                    val vals = parseFlatJson(String(body))
+                    val err = host.setRecordingBitrate(vals["mbps"]?.toDoubleOrNull() ?: 0.0)
                     respond(
                         output, 200, "application/json",
                         jsonBytes(mapOf("ok" to (err == null), "error" to err)),

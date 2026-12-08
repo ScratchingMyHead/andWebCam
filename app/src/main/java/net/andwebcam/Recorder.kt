@@ -236,6 +236,7 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         out["note"] = lastNote
         out["sound"] = soundInLastFile
         out["capPercent"] = Prefs.videoCapPercent
+        out["bitrateMbps"] = Prefs.recordingBitrate / 1_000_000.0
         val t = Saf.tree
         if (t == null) {
             out["free"] = null
@@ -1160,50 +1161,90 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
             .filter { it.isEncoder && MIME_AVC in it.getSupportedTypes() }
             .sortedBy { if (it.isHardwareAccelerated()) 0 else 1 }
         for (info in candidates) {
-            val codec = try {
+            startEncoder(try {
                 MediaCodec.createByCodecName(info.name)
             } catch (e: Exception) {
                 continue
-            }
-            try {
-                codec.configure(codecFormat(w, h), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                codec.start()
-                Log.i(TAG, "encoder: ${info.name} (${w}x$h)")
-                return codec
+            }, w, h, info, true)?.let { return it }
+            // Some encoders refuse CBR outright at configure: retry the same
+            // one without it rather than dropping a hardware encoder.
+            startEncoder(try {
+                MediaCodec.createByCodecName(info.name)
             } catch (e: Exception) {
-                try {
-                    codec.release()
-                } catch (_: Exception) {
-                }
-            }
+                continue
+            }, w, h, info, false)?.let { return it }
         }
         return defaultEncoder(w, h)
     }
 
-    /** The plain-type factory: the device's default encoder, YUV-capable on all of them. */
-    private fun defaultEncoder(w: Int, h: Int): MediaCodec? = try {
-        MediaCodec.createEncoderByType(MIME_AVC).also {
-            it.configure(codecFormat(w, h), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            it.start()
-            Log.i(TAG, "encoder (default): ${it.name} (${w}x$h)")
-        }
+    /** Configure and start; null if the encoder would not take the format. */
+    private fun startEncoder(
+        codec: MediaCodec,
+        w: Int,
+        h: Int,
+        info: MediaCodecInfo,
+        cbr: Boolean,
+    ): MediaCodec? = try {
+        codec.configure(codecFormat(w, h, info, cbr), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
+        Log.i(TAG, "encoder: ${codec.name} (${w}x$h)${if (cbr) ", cbr" else ""}")
+        codec
     } catch (e: Exception) {
-        Log.w(TAG, "no usable H.264 encoder: ${e.message}")
+        Log.w(TAG, "encoder ${codec.name} refused cbr=$cbr: ${e.message}")
+        try {
+            codec.release()
+        } catch (_: Exception) {
+        }
         null
     }
 
-    private fun codecFormat(w: Int, h: Int): MediaFormat =
+    /** The plain-type factory: the device's default encoder, YUV-capable on all of them. */
+    private fun defaultEncoder(w: Int, h: Int): MediaCodec? {
+        val codec = try {
+            MediaCodec.createEncoderByType(MIME_AVC)
+        } catch (e: Exception) {
+            Log.w(TAG, "no usable H.264 encoder: ${e.message}")
+            return null
+        }
+        return startEncoder(codec, w, h, codec.codecInfo, true)
+            ?: startEncoder(codec, w, h, codec.codecInfo, false)
+    }
+
+    /**
+     * The default bitrate mode is VBR, which treats the target rate as a
+     * hint: a busy street scene at a 0.5 Mbit/s target still came out at 17
+     * MB per 30 s. Constant bitrate honours the target, which is what the
+     * setting promises; encoders that cannot do it keep the loose VBR.
+     */
+    private fun supportsCbr(info: MediaCodecInfo): Boolean = try {
+        val enc = info.getCapabilitiesForType(MIME_AVC).encoderCapabilities
+        enc != null && enc.isBitrateModeSupported(
+            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+        )
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun codecFormat(w: Int, h: Int, info: MediaCodecInfo, cbr: Boolean): MediaFormat =
         MediaFormat.createVideoFormat(MIME_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            // About 0.17 bits per pixel per frame: ~5.2 Mbit/s at 1080p15.
-            // The old quarter-bit setting (~7.8 Mbit/s) bought quality the
-            // scene does not need, and filled both the card and the uplink;
-            // this is a third smaller without being visibly softer on a
-            // security camera.
-            setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 15) / 6)
+            // Automatic is about 0.17 bits per pixel per frame: ~5.2 Mbit/s at
+            // 1080p15. The old quarter-bit setting (~7.8 Mbit/s) bought
+            // quality the scene does not need, and filled both the card and
+            // the uplink; this is a third smaller without being visibly
+            // softer on a security camera. A set rate is used as given, and
+            // it is read per recording, so a change lands on the next file.
+            val rate = recordingRate(w, h)
+            setInteger(MediaFormat.KEY_BIT_RATE, rate)
+            if (cbr) {
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            }
             setInteger(MediaFormat.KEY_FRAME_RATE, 15)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
+
+    private fun recordingRate(w: Int, h: Int): Int =
+        Prefs.recordingBitrate.takeIf { it > 0 } ?: (w * h * 15) / 6
 
     // ---- little helpers ------------------------------------------------------
 

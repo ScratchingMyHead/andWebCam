@@ -63,6 +63,7 @@ object Prefs {
     private const val KEY_MOTION_LIGHT_GATE = "motion_light_gate"
     private const val KEY_MOTION_BATTERY_PAUSE = "motion_battery_pause"
     private const val KEY_MOTION_PREROLLS = "motion_prerolls"
+    private const val KEY_RECORDING_BITRATE = "recording_bitrate"
 
     /** How many recordings keep their pre-roll: more than a month of events. */
     private const val PRE_ROLL_KEEP = 512
@@ -345,6 +346,16 @@ object Prefs {
     var videoCapPercent: Int
         get() = sp.getInt(KEY_VIDEO_CAP_PERCENT, 10)
         set(v) = edit { putInt(KEY_VIDEO_CAP_PERCENT, v.coerceIn(1, 100)) }
+
+    /**
+     * The recording encoder's target rate in bits per second; 0 leaves it
+     * automatic, scaling with the resolution. The value is per recording:
+     * the encoder reads it when a recording starts, so a change mid-session
+     * applies to the next file.
+     */
+    var recordingBitrate: Int
+        get() = sp.getInt(KEY_RECORDING_BITRATE, 0)
+        set(v) = edit { putInt(KEY_RECORDING_BITRATE, if (v <= 0) 0 else v.coerceIn(100_000, 50_000_000)) }
 
     /**
      * Motion activation. Enabled survives service restarts and reboots: the

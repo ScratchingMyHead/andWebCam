@@ -1216,6 +1216,14 @@ class CamService : Service(), HttpServer.Host {
         return null
     }
 
+    override fun setRecordingBitrate(mbps: Double): String? {
+        // 0 is "automatic"; anything settable is 0.1 to 50 Mbit/s.
+        if (mbps < 0 || mbps > 50) return "the bitrate is 0 (automatic) or 0.1 to 50 Mbit/s"
+        if (mbps > 0 && mbps < 0.1) return "the bitrate is 0 (automatic) or 0.1 to 50 Mbit/s"
+        Prefs.recordingBitrate = (mbps * 1_000_000).toInt()
+        return null
+    }
+
     override fun uploadTest(): Map<String, Any?> = uploader.test()
 
     override fun uploadTrust(fingerprint: String): String? = uploader.trust(fingerprint)

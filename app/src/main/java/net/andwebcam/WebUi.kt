@@ -480,6 +480,10 @@ object WebUi {
         <input id="s_cap" type="number" min="1" max="100" step="1">
       </div>
       <p class="hint" id="recSpace">Free - · cap - · used -</p>
+      <div class="row">
+        <label>Recording bitrate, Mbit/s: <span id="v_bitv">auto</span></label>
+        <input id="s_bit" type="number" min="0" max="50" step="0.1">
+      </div>
 
       <h2>Videos</h2>
       <div id="recList">
@@ -1648,6 +1652,21 @@ var recPlaying = null;
 // Pre-roll per recording, from /api/record/list, and the one playing now.
 var recPreRolls = {};
 var recPreRoll = 0;
+// Changes to the cap and the bitrate are still on their way to the phone
+// while these hold, and the poll must not overwrite the fields meanwhile.
+var capServer = 10;     // what the phone last said the cap was
+var capWant = null;     // what the operator asked for, until the phone agrees
+var capTries = 0;
+var bitServer = 0;      // what the phone last said the bitrate was
+var bitWant = null;     // what the operator asked for, until the phone agrees
+var bitTries = 0;       // polls spent waiting for the phone to agree
+var bitTimer = 0;       // debounce while the value is being spun or typed
+var bitInFlight = false;
+function bitPending() { return bitWant !== null || bitTimer !== 0 || bitInFlight; }
+// Two answers to /api/record/list can arrive out of order: the one asked for
+// before a click must not land after the one asked for by the click and put
+// the old number back. Only the newest answer is allowed to write anything.
+var recRefreshSeq = 0;
 var recNoteSeen = null;
 var recNoteArmed = false;
 // Glyphs for the video rows: a record dot's worth of pixels each, and they
@@ -1919,7 +1938,9 @@ function rpChrome(show) {
 function recRefresh() {
   if (!(window.S && window.S.admin)) { return; }
   if (el('recPane').classList.contains('hidden')) { return; }
+  var seq = ++recRefreshSeq;
   fetch('/api/record/list').then(function(r) { return r.json(); }).then(function(d) {
+    if (seq !== recRefreshSeq) { return; }
     recCount = (d.videos || []).length;
     el('deleteAllVids').disabled = !recCount;
     el('deleteAllVids').classList.toggle('hidden', !recCount);
@@ -1942,9 +1963,48 @@ function recRefresh() {
       recNoteSeen = d.note;
       recNoteArmed = true;
     }
-    if (document.activeElement !== el('s_cap')) { el('s_cap').value = d.capPercent || 10; }
-    el('v_capv').textContent = d.capPercent || 10;
+    // A field the operator is changing is not rewritten by the poll: the
+    // phone's value is the stale one until the change has been sent and
+    // answered, and rewriting mid-edit is what made the spinner jump. The
+    // requested value stays on screen until a poll confirms the phone took
+    // it, which also protects against an older answer arriving late.
+    capServer = d.capPercent || 10;
+    if (capWant !== null && capWant === capServer) {
+      capWant = null;
+      capTries = 0;
+    } else if (capWant !== null && ++capTries > 6) {
+      capWant = null;
+      capTries = 0;
+      if (document.activeElement !== el('s_cap')) { el('s_cap').value = capServer; }
+      recMsg('The cap is still ' + capServer + ' percent');
+    }
+    if (capWant === null && document.activeElement !== el('s_cap')) {
+      el('s_cap').value = capServer;
+    }
+    el('v_capv').textContent = capWant !== null ? capWant : capServer;
     el('s_cap').disabled = !!d.recording;
+    var mbps = d.bitrateMbps || 0;
+    bitServer = mbps;
+    if (bitWant !== null && Math.abs(mbps - bitWant) < 0.049) {
+      // The phone has the value; from here the poll owns the field again.
+      bitWant = null;
+      bitTries = 0;
+    } else if (bitWant !== null && ++bitTries > 6) {
+      // The phone has had several polls and still disagrees: believe it
+      // rather than leaving a number on screen that was not accepted.
+      bitWant = null;
+      bitTries = 0;
+      if (document.activeElement !== el('s_bit')) { el('s_bit').value = mbps || 0; }
+      recMsg('The bitrate is still ' + (mbps ? mbps + ' Mbit/s' : 'automatic'));
+    }
+    // The operator's value stays on screen until the phone confirms it, so
+    // a poll can never drag the spinner back under their finger.
+    if (bitWant === null && !bitPending() && document.activeElement !== el('s_bit')) {
+      el('s_bit').value = mbps || 0;
+    }
+    var shown = bitWant !== null ? bitWant : mbps;
+    el('v_bitv').textContent = shown ? shown + ' Mbit/s' : 'auto';
+    el('s_bit').disabled = !!d.recording;
     el('recSpace').textContent = d.free == null
       ? 'Free - · cap - · used - (the space of this folder cannot be measured)'
       : 'Free ' + recMB(d.free) + ' MB · cap ' + recMB(d.cap) + ' MB · used ' +
@@ -2776,13 +2836,81 @@ el('recBtn').onclick = function() {
     });
   }
 };
+el('s_cap').addEventListener('input', function() {
+  var p = parseInt(this.value, 10);
+  if (!isNaN(p) && p >= 1 && p <= 100) { capWant = p; capTries = 0; }
+});
 el('s_cap').onchange = function() {
   var p = parseInt(this.value, 10);
-  if (!p || p < 1 || p > 100) { this.value = el('s_cap').value || 10; return; }
+  if (isNaN(p) || p < 1 || p > 100) {
+    capWant = null;
+    this.value = capServer;
+    recMsg('The cap is between 1 and 100 percent');
+    return;
+  }
+  capWant = p;
+  capTries = 0;
   post('/api/record/cap', { percent: p }).then(function(r) {
-    if (r.ok === false) { recMsg(r.error || 'Could not set the cap'); }
-    else { setTimeout(recRefresh, 250); }
-  }).catch(function() {});
+    if (r.ok === false) {
+      if (capWant === p) { capWant = null; el('s_cap').value = capServer; }
+      recMsg(r.error || 'Could not set the cap');
+    }
+    recRefresh();
+  }).catch(function() {
+    if (capWant === p) { capWant = null; el('s_cap').value = capServer; }
+    recMsg('Could not reach the camera to set the cap');
+  });
+};
+// The bitrate is sent as the spinner is used, half a second after the last
+// movement, so a burst of clicks becomes one request carrying the value the
+// operator stopped on. The field keeps that value until the phone confirms
+// it; only then does the poll get to write the field again.
+function recBitSend(m) {
+  clearTimeout(bitTimer);
+  bitTimer = 0;
+  bitWant = m;
+  bitTries = 0;
+  bitInFlight = true;
+  post('/api/record/bitrate', { mbps: m }).then(function(r) {
+    bitInFlight = false;
+    if (r.ok === false) {
+      if (bitWant === m) {
+        bitWant = null;
+        el('s_bit').value = bitServer || 0;
+      }
+      recMsg(r.error || 'Could not set the bitrate');
+    }
+    recRefresh();
+  }).catch(function() {
+    bitInFlight = false;
+    if (bitWant === m) {
+      bitWant = null;
+      el('s_bit').value = bitServer || 0;
+    }
+    recMsg('Could not reach the camera to set the bitrate');
+  });
+}
+el('s_bit').addEventListener('input', function() {
+  var m = parseFloat(this.value);
+  if (isNaN(m) || m < 0 || m > 50 || (m > 0 && m < 0.1)) { return; }
+  // Claim the field at once: even a poll that is already in flight must not
+  // put the previous value back while the send waits out the debounce.
+  bitWant = m;
+  bitTries = 0;
+  clearTimeout(bitTimer);
+  bitTimer = setTimeout(function() { recBitSend(m); }, 500);
+});
+el('s_bit').onchange = function() {
+  var m = parseFloat(this.value);
+  if (isNaN(m) || m < 0 || m > 50 || (m > 0 && m < 0.1)) {
+    clearTimeout(bitTimer);
+    bitTimer = 0;
+    bitWant = null;
+    this.value = bitServer || 0;
+    recMsg('The bitrate is 0 (automatic) or 0.1 to 50 Mbit/s');
+    return;
+  }
+  recBitSend(m);
 };
 scaleMode = scalePref() || 'fit';
 applyScale();
