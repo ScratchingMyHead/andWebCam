@@ -36,6 +36,7 @@ class Motion {
         private const val UNCONFIRMED_MS = 600L     // a one-tick track is short-lived
         private const val TRACK_MS = 1500L          // confirmed tracks linger a little
         private const val DUPLICATE_MS = 500L       // ignore overlaps of a fresh track
+        private const val ZONE_MIN_PIXELS = 3       // moving pixels that make a zone hit
     }
 
     /** A parsed zone with its live state. */
@@ -52,6 +53,17 @@ class Motion {
         var seen = System.currentTimeMillis()
         var zone = 0
         var firing = false
+        /** Centre velocity, in frame widths/heights per second. */
+        var vx = 0f
+        var vy = 0f
+        /** True while this tick has a candidate backing the track. */
+        var fresh = true
+        /** The current candidate's motion pixels, for the zone test. */
+        var mask: ByteArray? = null
+        var maskX = 0
+        var maskY = 0
+        var maskW = 0
+        var maskH = 0
     }
 
     /** Invoked when a zone fires; arguments are the zone's 1-based position and the frame. */
@@ -422,40 +434,78 @@ class Motion {
         // never reaches two hits; a real object keeps its box and gets an id,
         // which also makes the pane's highlights stay still.
         val cand = result.candidates
-        val matched = BooleanArray(cand.size)
+        val matchedCand = BooleanArray(cand.size)
+        val matchedTrack = BooleanArray(tracks.size)
         val now = System.currentTimeMillis()
         for (track in tracks) {
-            var best = -1
-            var bestDist = Float.MAX_VALUE
+            track.fresh = false
+            track.vx *= 0.85f
+            track.vy *= 0.85f
+        }
+        // Score every track against every candidate, then take the cheapest
+        // pairs first. Two things keep unrelated blobs apart:
+        //  - the gate is a fraction of the object's own size, not a fixed
+        //    slice of the frame, so a leaf cannot inherit a car's identity;
+        //  - the comparison is against where the track is *going*, using its
+        //    measured velocity, so a car crossing half the picture between
+        //    ticks still matches while wind-blown specks only match nearby.
+        val pairs = ArrayList<IntArray>()   // track index, candidate index, cost
+        for (ti in tracks.indices) {
+            val t = tracks[ti]
+            val dt = ((now - t.seen).coerceIn(1L, 1000L)) / 1000f
+            val pcx = t.x + t.w / 2f + t.vx * dt
+            val pcy = t.y + t.h / 2f + t.vy * dt
+            val speed = kotlin.math.hypot(t.vx, t.vy)
+            val gate = (0.6f * kotlin.math.hypot(t.w, t.h)).coerceIn(0.06f, 0.5f) +
+                (speed * dt * 1.5f).coerceAtMost(0.2f)
+            val trackArea = max(t.w * t.h, 1e-4f)
             for (i in cand.indices) {
-                if (matched[i]) continue
                 val c = cand[i]
-                val d = trackDistance(track, c)
-                if (d < bestDist) { bestDist = d; best = i }
-            }
-            // A vehicle near the camera can cross half the picture between
-            // two ticks. IoU matching would call it a new object every time,
-            // so associate by how far the centre moved instead.
-            if (best >= 0 && bestDist < 0.45f) {
-                val c = cand[best]
-                matched[best] = true
-                track.x += (c.x - track.x) * 0.7f
-                track.y += (c.y - track.y) * 0.7f
-                track.w += (c.w - track.w) * 0.7f
-                track.h += (c.h - track.h) * 0.7f
-                track.level = c.level
-                track.hits++
-                track.seen = now
+                val ccx = c.x + c.w / 2f
+                val ccy = c.y + c.h / 2f
+                val d = kotlin.math.hypot(ccx - pcx, ccy - pcy)
+                if (d > gate) continue
+                val sizePen = kotlin.math.abs(
+                    kotlin.math.ln(max(c.w * c.h, 1e-4f) / trackArea)
+                )
+                val cost = d / gate + 0.15f * sizePen
+                pairs.add(intArrayOf(ti, i, (cost * 1000f).toInt()))
             }
         }
-        for (i in cand.indices) if (!matched[i]) {
+        pairs.sortBy { it[2] }
+        for (p in pairs) {
+            if (matchedTrack[p[0]] || matchedCand[p[1]]) continue
+            matchedTrack[p[0]] = true
+            matchedCand[p[1]] = true
+            val t = tracks[p[0]]
+            val c = cand[p[1]]
+            val dt = ((now - t.seen).coerceIn(1L, 1000L)) / 1000f
+            val oldCx = t.x + t.w / 2f
+            val oldCy = t.y + t.h / 2f
+            t.vx += ((c.x + c.w / 2f - oldCx) / dt - t.vx) * 0.5f
+            t.vy += ((c.y + c.h / 2f - oldCy) / dt - t.vy) * 0.5f
+            t.x += (c.x - t.x) * 0.7f
+            t.y += (c.y - t.y) * 0.7f
+            t.w += (c.w - t.w) * 0.7f
+            t.h += (c.h - t.h) * 0.7f
+            t.level = c.level
+            t.hits++
+            t.seen = now
+            t.fresh = true
+            t.mask = c.mask
+            t.maskX = c.maskX
+            t.maskY = c.maskY
+            t.maskW = c.maskW
+            t.maskH = c.maskH
+        }
+        for (i in cand.indices) if (!matchedCand[i]) {
             val c = cand[i]
             // One car often produces several blobs. Ignore a second candidate
             // that touches one already assigned to a track this tick, or a
             // track seen in the last half second. Comparing against the other
             // detections as well as the tracks catches fragments whose boxes
             // only just overlap while the smoothed track box still lags.
-            if ((0 until i).any { matched[it] && boxesIntersect(cand[it], c) }) continue
+            if ((0 until i).any { matchedCand[it] && boxesIntersect(cand[it], c) }) continue
             if (tracks.any { overlapsFreshTrack(it, c, now) }) continue
             tracks.add(Track(c.x, c.y, c.w, c.h, c.level, nextTrackId++))
         }
@@ -487,12 +537,20 @@ class Motion {
                 var biggest = 0
                 var dominant: Track? = null
                 for (track in visible) {
-                    if (!overlapsZone(track, zone.points)) continue
+                    // A hit needs moving pixels inside the polygon. A box that
+                    // merely clips the zone — a car's rectangle reaching over
+                    // the verge — has none where it counts.
+                    if (!inZone(track, zone.points, w, h)) continue
+                    if (track.zone == 0) track.zone = index + 1
+                    // Only a track that this tick's candidate still backs can
+                    // give the zone a level. A lingering box is drawn, but it
+                    // is no evidence of current motion, and single-tick specks
+                    // (wind in foliage) never fire anything.
+                    if (!track.fresh || track.hits < MIN_HITS) continue
                     if (track.level > biggest) {
                         biggest = track.level
                         dominant = track
                     }
-                    if (track.zone == 0) track.zone = index + 1
                 }
                 // Trigger on the largest object in the zone, the same value
                 // its meter shows. Otherwise a small fragment of a vehicle
@@ -579,15 +637,6 @@ class Motion {
         }
     }
 
-    /** How far a candidate's centre moved from a track's centre, 0-1 frame. */
-    private fun trackDistance(a: Track, b: Detection): Float {
-        val ax = a.x + a.w / 2f
-        val ay = a.y + a.h / 2f
-        val bx = b.x + b.w / 2f
-        val by = b.y + b.h / 2f
-        return kotlin.math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by))
-    }
-
     /** Is a new candidate a fragment sitting on top of a freshly seen object? */
     private fun overlapsFreshTrack(track: Track, c: Detection, now: Long): Boolean {
         if (now - track.seen > DUPLICATE_MS) return false
@@ -622,16 +671,35 @@ class Motion {
         }
     }
 
-    /** Centroid or a corner inside the polygon is enough to count as inside. */
-    private fun overlapsZone(t: Track, points: List<Pair<Double, Double>>): Boolean {        val cx = t.x + t.w / 2.0
-        val cy = t.y + t.h / 2.0
-        if (inside(points, cx, cy)) return true
-        for (x in listOf(t.x.toDouble(), (t.x + t.w).toDouble())) {
-            for (y in listOf(t.y.toDouble(), (t.y + t.h).toDouble())) {
-                if (inside(points, x, y)) return true
+    /**
+     * Does the object put enough moving pixels inside the polygon to count as
+     * being in it? [fw]/[fh] are the analysis frame's size, matching the
+     * [Track.mask] crop's coordinates.
+     *
+     * The grid detector has no mask; its blob centre is the only evidence
+     * available, and that is what it gets.
+     */
+    private fun inZone(
+        t: Track,
+        points: List<Pair<Double, Double>>,
+        fw: Int,
+        fh: Int,
+    ): Boolean {
+        val mask = t.mask
+        if (mask == null || t.maskW <= 0 || t.maskH <= 0 || fw <= 0 || fh <= 0) {
+            return inside(points, t.x + t.w / 2.0, t.y + t.h / 2.0)
+        }
+        var hits = 0
+        for (row in 0 until t.maskH) {
+            val y = (t.maskY + row + 0.5) / fh
+            val base = row * t.maskW
+            for (col in 0 until t.maskW) {
+                if (mask[base + col].toInt() and 0xFF == 0) continue
+                val x = (t.maskX + col + 0.5) / fw
+                if (!inside(points, x, y)) continue
+                if (++hits >= ZONE_MIN_PIXELS) return true
             }
         }
-        for (p in points) if (p.first in t.x..(t.x + t.w) && p.second in t.y..(t.y + t.h)) return true
         return false
     }
 

@@ -22,6 +22,19 @@ class Detection(
     val h: Float,
     /** Position on the zone slider's 0-100 "minimum object size" scale. */
     val level: Int,
+    /**
+     * The motion mask inside this object's box, row-major, at analysis
+     * resolution, with [maskX]/[maskY] as its top-left in the analysis
+     * frame. A zone is fired by the pixels that are actually moving inside
+     * it rather than by the box that contains them: a car's box can clip a
+     * footpath while the car itself never does. Null from the grid detector,
+     * which has no mask; its blob centre is then the only evidence.
+     */
+    val mask: ByteArray? = null,
+    val maskX: Int = 0,
+    val maskY: Int = 0,
+    val maskW: Int = 0,
+    val maskH: Int = 0,
 )
 
 class Analysis(
@@ -280,6 +293,22 @@ class CvDetector : FrameDetector {
         return org.opencv.video.Video.createBackgroundSubtractorMOG2(400, threshold, true)
     }
 
+    /**
+     * The motion pixels inside one contour's box. A zone is judged on these,
+     * not on the box, so the empty space inside a bounding rectangle — the
+     * verge beside a car, the gap between swaying branches — cannot fire it.
+     */
+    private fun cropMask(mask: org.opencv.core.Mat, x: Int, y: Int, w: Int, h: Int): ByteArray {
+        val out = ByteArray(w * h)
+        val sub = mask.submat(y, y + h, x, x + w)
+        try {
+            sub.get(0, 0, out)
+        } finally {
+            sub.release()
+        }
+        return out
+    }
+
     override fun analyse(
         bitmap: Bitmap,
         grey: ByteArray,
@@ -321,9 +350,12 @@ class CvDetector : FrameDetector {
         )
         // Thin flower stems cut an object into side-by-side pieces. A wide,
         // shallow closing bridges those horizontal gaps without joining
-        // objects that are separated vertically.
+        // objects that are separated vertically. It is kept short (5 px): a
+        // 9 px kernel also chains a row of independent specks — leaves
+        // swaying in the wind — into one contour whose bounding box spans
+        // ground where nothing is moving.
         val closeKernel = org.opencv.imgproc.Imgproc.getStructuringElement(
-            org.opencv.imgproc.Imgproc.MORPH_RECT, org.opencv.core.Size(9.0, 3.0)
+            org.opencv.imgproc.Imgproc.MORPH_RECT, org.opencv.core.Size(5.0, 3.0)
         )
         try {
             val bmp = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap
@@ -410,6 +442,13 @@ class CvDetector : FrameDetector {
                         h = r.height.toFloat() / h,
                         level = (100.0 * ln(max(area, minArea) / minArea) / levelSpan)
                             .toInt().coerceIn(1, 100),
+                        // The pixels this box is standing on, so a zone can be
+                        // judged by them instead of by the box's extent.
+                        mask = cropMask(closed, r.x, r.y, r.width, r.height),
+                        maskX = r.x,
+                        maskY = r.y,
+                        maskW = r.width,
+                        maskH = r.height,
                     )
                 )
             }
@@ -528,7 +567,7 @@ class CvDetector : FrameDetector {
             org.opencv.imgproc.Imgproc.MORPH_ELLIPSE, org.opencv.core.Size(3.0, 3.0)
         )
         val closeKernel = org.opencv.imgproc.Imgproc.getStructuringElement(
-            org.opencv.imgproc.Imgproc.MORPH_RECT, org.opencv.core.Size(9.0, 3.0)
+            org.opencv.imgproc.Imgproc.MORPH_RECT, org.opencv.core.Size(5.0, 3.0)
         )
         try {
             gmat.put(0, 0, bytes)
@@ -597,6 +636,11 @@ class CvDetector : FrameDetector {
                         h = r.height.toFloat() / fh,
                         level = (100.0 * ln(max(area, minArea) / minArea) / levelSpan)
                             .toInt().coerceIn(1, 100),
+                        mask = cropMask(closed, r.x, r.y, r.width, r.height),
+                        maskX = x0 + r.x,
+                        maskY = y0 + r.y,
+                        maskW = r.width,
+                        maskH = r.height,
                     )
                 )
             }

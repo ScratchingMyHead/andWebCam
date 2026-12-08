@@ -276,10 +276,14 @@ of the stream's resolution or scale.
 background estimate and groups changed cells into objects.
 
 **Object tracking** uses OpenCV: MOG2 background subtraction, a small opening
-and dilation plus a horizontal closing to rejoin objects that pass behind thin
-foreground stems, contour filtering, the lighting gate, and centre-distance
-tracking between ticks. Boxes carry an id that identifies the objects currently
-on screen; ids restart when nothing is being tracked.
+and dilation plus a short horizontal closing to rejoin objects that pass behind
+thin foreground stems, contour filtering, and the lighting gate. Between ticks
+a track is matched to the candidate nearest its *predicted* position — its last
+box moved on by the velocity it has been measured at — with a gate that scales
+with the object's own size. That keeps a fast car trackable without letting
+unrelated blobs inherit each other's identity. A track needs two sightings
+before it can fire a zone. Boxes carry an id that identifies the objects
+currently on screen; ids restart when nothing is being tracked.
 
 ### Zones and object size
 
@@ -294,6 +298,13 @@ zone's live level is the largest object currently inside it, and the zone fires
 on that same value — so the fill turning red corresponds to a recording
 starting. Object boxes are red only when that object would trigger a zone;
 otherwise they are cyan. The box id is drawn above the box.
+
+A zone counts an object only when the object's **moving pixels** — not its
+bounding box — lie inside the polygon, and only while the object is backed by a
+fresh detection on that tick. A car whose rectangle clips a footpath zone but
+whose body does not, and a box left over from an object that has gone, both
+stop counting. The cell-grid detector has no motion mask, so it falls back to
+the blob's centre.
 
 The size scale is logarithmic between the smallest detectable blob and 12% of
 the frame, giving useful resolution at the small end. Because zones are
