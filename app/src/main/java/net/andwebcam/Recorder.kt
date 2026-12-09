@@ -87,8 +87,19 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
     }
 
     private val cr: ContentResolver get() = ctx.contentResolver
-    private val frameQueue = LinkedBlockingQueue<VideoRing.Frame>(128)
+    private var frameQueue = LinkedBlockingQueue<VideoRing.Frame>(128)
     private val jobs = LinkedBlockingQueue<() -> Unit>()
+
+    // Frame accounting for the log. The camera thread counts what arrives;
+    // the recorder thread counts what it managed to encode and how far
+    // behind it fell. Together they tell a slow encoder from a stalled one.
+    private val arrived = java.util.concurrent.atomic.AtomicLong()
+    private val droppedByQueue = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var arrivalLastMs = 0L
+    private var convLastMs = 0f
+    private var convTotalMs = 0f
+    private var convCount = 0
+    private var lastHeartbeatMs = 0L
 
     private val worker = Thread({
         while (true) {
@@ -203,9 +214,12 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
     /** The stream's frame path feeds this; a no-op while no session runs. */
     fun push(jpeg: ByteArray) {
         if (!recording && !starting) return
-        val f = VideoRing.Frame(jpeg, System.currentTimeMillis())
+        arrivalLastMs = System.currentTimeMillis()
+        arrived.incrementAndGet()
+        val f = VideoRing.Frame(jpeg, arrivalLastMs)
         if (!frameQueue.offer(f)) {
             // The encoder fell behind: drop the oldest frame, keep the newest.
+            droppedByQueue.incrementAndGet()
             frameQueue.poll()
             frameQueue.offer(f)
         }
@@ -258,6 +272,7 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
                     "size" to c.size,
                     "modified" to c.modifiedMs,
                     "seconds" to durationOf(t, d!!, c),
+                    "fps" to fpsOf(t, d!!, c),
                 )
             }
         out["free"] = free
@@ -460,6 +475,13 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         this.soundInLastFile = false
         this.writtenBytes = 0
         this.framesFed = 0
+        arrived.set(0)
+        droppedByQueue.set(0)
+        arrivalLastMs = 0L
+        convLastMs = 0f
+        convTotalMs = 0f
+        convCount = 0
+        lastHeartbeatMs = 0L
         this.savedName = null
         this.lastPtsUs = -1
         this.t0Ms = 0L
@@ -478,8 +500,13 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
             return
         }
         // Frames queued since the press; a previous start may have left some
-        // behind, and those would be stale.
-        frameQueue.clear()
+        // behind, and those would be stale. A fresh queue drops them and
+        // also gets a size fitted to the frame: the old fixed 128 would hold
+        // ~320 MB of 12 MP frames before the drop-oldest policy engaged.
+        // Roughly ten seconds of frames at the current size, capped at 128
+        // so small sizes behave as before.
+        val frameBytes = (w.toLong() * h / 8).coerceIn(64_000L, 4_000_000L)
+        frameQueue = LinkedBlockingQueue((96_000_000L / frameBytes).toInt().coerceIn(8, 128))
 
         // The ring holds the seconds before the press. Live frames queued in
         // the meantime come after it: the camera feeds the ring and this
@@ -547,6 +574,15 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         try {
             while (true) {
                 if (stopRequested) break
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastHeartbeatMs > 5000) {
+                    lastHeartbeatMs = nowMs
+                    val behind = (arrivalLastMs - lastVideoTimeMs).coerceAtLeast(0)
+                    Log.i(TAG, String.format(
+                        "recording %.0fs: fed %d, arrived %d, dropped %d, queue %d, %.1fs behind, ring left %d, conv %.0f ms",
+                        (nowMs - recStartMs) / 1000f, framesFed, arrived.get(), droppedByQueue.get(),
+                        frameQueue.size, behind / 1000f, ringFrames.size - ringIdx, convLastMs))
+                }
                 if (!feedOneFrame(enc, w, h)) {
                     // No frame yet: drain what the encoders have produced
                     // without spinning on an empty queue.
@@ -569,13 +605,25 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
             // Stop leaves frames in the queue that were captured before the
             // press of Stop. Encode them too, or the picture ends early and
             // the player freezes its last frame while the sound carries on.
+            // At a slow conversion rate the backlog can hold many seconds of
+            // footage, so the deadline has to be generous: a 3 s wall cap
+            // silently threw away everything the encoder had not reached,
+            // and the file ended well before the recording did.
             val stopAtMs = System.currentTimeMillis() + 100
-            val tailDeadline = stopAtMs + 3000
-            while (System.currentTimeMillis() < tailDeadline) {
-                val f = nextFrame() ?: break
-                if (f.timeMs > stopAtMs) break
+            val tailDeadline = stopAtMs + 60_000
+            var tailUnfed = 0
+            while (true) {
+                val f = nextFrame() ?: break          // nothing left anywhere
+                if (f.timeMs > stopAtMs ||
+                    System.currentTimeMillis() > tailDeadline) {
+                    tailUnfed = (ringFrames.size - ringIdx) + frameQueue.size
+                    break
+                }
                 if (!feedOneFrame(enc, w, h)) break
                 drainAudio(0)
+            }
+            if (tailUnfed > 0) {
+                Log.w(TAG, "recording tail: $tailUnfed captured frames left unencoded")
             }
             // The camera can stop delivering a moment before Stop, which
             // would otherwise leave sound running past the last frame.
@@ -595,6 +643,11 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         val finished = finishSession(enc, w, h)
         val name = tempFile
         recording = false
+        Log.i(TAG, String.format(
+            "recording account: %.1fs session, fed %d of %d arrived (%d dropped by the queue), feed %.1f fps, conversion avg %.0f ms",
+            (System.currentTimeMillis() - recStartMs) / 1000f, framesFed, arrived.get(),
+            droppedByQueue.get(), framesFed * 1000.0 / (System.currentTimeMillis() - recStartMs).coerceAtLeast(1),
+            if (convCount > 0) convTotalMs / convCount else 0f))
         recStartMs = 0
         tempFile = null
         // Frames that arrived while the file was being finalized belong to
@@ -613,7 +666,10 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
             else -> {
                 doc?.let { Saf.deleteDoc(cr, it) }
                 val tail = if (stopForCap) ", the storage cap was reached" else ""
-                note("Recording stopped: it could not be finished$tail.")
+                val why = if (writtenBytes == 0L)
+                    " The encoder produced no output at this picture size and rate; try a lower bitrate."
+                else ""
+                note("Recording stopped: it could not be finished$tail.$why")
             }
         }
         onStopped?.invoke()
@@ -652,7 +708,12 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
 
     /** Decode one frame, convert it, push it to the encoder. */
     private fun feedFrame(enc: MediaCodec, f: VideoRing.Frame, w: Int, h: Int): FeedResult {
-        if (!jpegToNv12(f.jpeg, w, h)) return FeedResult.BAD
+        val c0 = System.nanoTime()
+        val ok = jpegToNv12(f.jpeg, w, h)
+        convLastMs = (System.nanoTime() - c0) / 1e6f
+        convTotalMs += convLastMs
+        convCount++
+        if (!ok) return FeedResult.BAD
         if (t0Ms == 0L) t0Ms = f.timeMs
         lastVideoTimeMs = f.timeMs
         var pts = (f.timeMs - t0Ms) * 1000L
@@ -1239,12 +1300,29 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
             if (cbr) {
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
             }
+            // The rate hint is the encoder's own clock, not a description of
+            // the input: this Qualcomm encoder paces by it, and at 4032x3024
+            // it falls silent outright - accepts every frame, emits nothing -
+            // when the true low rate is declared and the target passes about
+            // 12 Mbit/s. Declaring 15 keeps the codec inside its tested
+            // envelope at every real rate, and the target is then delivered
+            // per second of wall time: a slow recording concentrates the same
+            // seconds' worth of bits on fewer frames.
             setInteger(MediaFormat.KEY_FRAME_RATE, 15)
+            // With the hint at 15, a one-second interval is one keyframe in
+            // about fifteen input frames at any real rate.
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
 
+    /**
+     * Automatic scales with the frame rate, not a fixed 15: the hardcode made
+     * every recording at a given size pay the same bits per second, so at
+     * 4032x3024 a 3 fps file carried a 30 Mbit/s target — five times the
+     * bits per frame a 15 fps one got — and slower settings produced bigger
+     * files, which is backwards.
+     */
     private fun recordingRate(w: Int, h: Int): Int =
-        Prefs.recordingBitrate.takeIf { it > 0 } ?: (w * h * 15) / 6
+        Prefs.recordingBitrate.takeIf { it > 0 } ?: (w * h * Prefs.fps.coerceIn(1, 60)) / 6
 
     // ---- little helpers ------------------------------------------------------
 
@@ -1259,6 +1337,22 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         val secs = mp4Seconds(c.doc, c.size) ?: 0L
         if (secs > 0) durationCache[key] = secs
         return secs
+    }
+
+    private val fpsCache = ConcurrentHashMap<String, Double>()
+
+    /**
+     * The video track's average frame rate: samples over track seconds, read
+     * from the file rather than remembered from the session, so it is right
+     * for recordings made before this existed and honest when the encoder
+     * could not keep up with the configured rate.
+     */
+    private fun fpsOf(t: Uri, d: Uri, c: Saf.Child): Double {
+        val key = c.name + ":" + c.size
+        fpsCache[key]?.let { return it }
+        val fps = mp4AvgFps(c.doc, c.size) ?: 0.0
+        if (fps > 0) fpsCache[key] = fps
+        return fps
     }
 
     /**
@@ -1297,6 +1391,95 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "could not read the duration of ${doc.lastPathSegment}: ${e.message}")
+            null
+        }
+    }
+
+    // Box types as ints, for the frame-rate walk below.
+    private val T_TRAK = 0x7472616B  // trak
+    private val T_MDIA = 0x6D646961  // mdia
+    private val T_HDLR = 0x68646C72  // hdlr
+    private val T_MDHD = 0x6D646864  // mdhd
+    private val T_MINF = 0x6D696E66  // minf
+    private val T_STBL = 0x7374626C  // stbl
+    private val T_STSZ = 0x7374737A  // stsz
+    private val T_VIDE = 0x76696465  // vide, the video track's handler
+
+    private fun typeAt(b: ByteArray, typePos: Int): Int =
+        ((b[typePos].toInt() and 0xFF) shl 24) or ((b[typePos + 1].toInt() and 0xFF) shl 16) or
+            ((b[typePos + 2].toInt() and 0xFF) shl 8) or (b[typePos + 3].toInt() and 0xFF)
+
+    /** Type positions of the direct children of the box typed at [p]. */
+    private fun childBoxes(b: ByteArray, p: Int): List<Int> {
+        val out = ArrayList<Int>(4)
+        var pos = p + 4
+        var guard = 0
+        while (pos + 8 <= b.size && guard++ < 64) {
+            val size = readInt(b, pos).toInt()
+            if (size < 8 || pos + size > b.size) break
+            out.add(pos + 4)
+            pos += size
+        }
+        return out
+    }
+
+    /**
+     * The video track's average frame rate, read from the movie header at the
+     * end of the file: samples in the track's stsz box over the seconds in its
+     * mdhd box. Reading it from the file rather than remembering it from the
+     * session keeps old recordings right, and is honest when the encoder
+     * could not keep up with the configured rate. The walk only descends the
+     * fixed nesting this muxer writes, so anything else returns null and the
+     * pane simply leaves the rate out.
+     */
+    private fun mp4AvgFps(doc: Uri, size: Long): Double? {
+        if (size < 64) return null
+        val window = minOf(128L * 1024, size).toInt()
+        return try {
+            val stream = cr.openInputStream(doc) ?: return null
+            stream.use { s ->
+                var skip = size - window
+                while (skip > 0) {
+                    val n = s.skip(skip)
+                    if (n <= 0) break
+                    skip -= n
+                }
+                val tail = ByteArray(window)
+                var off = 0
+                while (off < window) {
+                    val n = s.read(tail, off, window - off)
+                    if (n < 0) break
+                    off += n
+                }
+                val moov = indexOf(tail, byteArrayOf(0x6D, 0x6F, 0x6F, 0x76))
+                if (moov < 0) return null
+                var fps: Double? = null
+                for (trakP in childBoxes(tail, moov)) {
+                    if (typeAt(tail, trakP) != T_TRAK) continue
+                    val mdia = childBoxes(tail, trakP).firstOrNull { typeAt(tail, it) == T_MDIA }
+                        ?: continue
+                    val kids = childBoxes(tail, mdia)
+                    val hdlr = kids.firstOrNull { typeAt(tail, it) == T_HDLR } ?: continue
+                    if (typeAt(tail, hdlr + 12) != T_VIDE) continue
+                    val mdhd = kids.firstOrNull { typeAt(tail, it) == T_MDHD } ?: continue
+                    val minf = kids.firstOrNull { typeAt(tail, it) == T_MINF } ?: continue
+                    val stbl = childBoxes(tail, minf).firstOrNull { typeAt(tail, it) == T_STBL }
+                        ?: continue
+                    val stsz = childBoxes(tail, stbl).firstOrNull { typeAt(tail, it) == T_STSZ }
+                        ?: continue
+                    val version = tail[mdhd + 4].toInt() and 0xFF
+                    val timescale = readInt(tail, mdhd + 16 + version * 8)
+                    val dur = if (version == 0) readInt(tail, mdhd + 20) else readLong(tail, mdhd + 28)
+                    val samples = readInt(tail, stsz + 12)
+                    if (timescale <= 0 || dur <= 0 || samples <= 0) return null
+                    // One decimal is plenty: 34 frames in 11.3 s is 3.0 either way.
+                    fps = Math.round(samples * timescale * 10.0 / dur) / 10.0
+                    break
+                }
+                fps
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not read the frame rate of ${doc.lastPathSegment}: ${e.message}")
             null
         }
     }

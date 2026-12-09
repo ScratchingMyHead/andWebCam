@@ -121,7 +121,14 @@ class CameraController(
         // Only offer rates the current size can reach.
         val wanted = chooseSize(c, Prefs.resolution)
         val maxFps = rates["${wanted.width}x${wanted.height}"] ?: 0
-        val fpsOpts = (if (maxFps > 0) sensorFps.filter { it <= maxFps } else sensorFps)
+        // Rates below the sensor's slowest AE range are still worth offering:
+        // fpsRange() runs the sensor at the nearest range above the request
+        // and the pipeline drops the surplus frames, so delivery is still
+        // exact. They buy bandwidth and per-frame quality, not power — the
+        // sensor works just as hard as it would at that range's own rate.
+        val slowRates = listOf(1, 2, 3, 5, 10)
+        val all = (slowRates + sensorFps).distinct().sorted()
+        val fpsOpts = (if (maxFps > 0) all.filter { it <= maxFps } else all)
             .ifEmpty { sensorFps.take(1) }
         Caps(Prefs.facing, sizes, maxZoom, torchOk, fpsOpts, maxFps)
     } catch (e: Exception) {

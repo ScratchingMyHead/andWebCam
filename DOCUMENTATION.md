@@ -76,7 +76,7 @@ Most camera settings apply as soon as they are changed.
 | --- | --- | --- |
 | Camera | Back | Front or back camera. |
 | Resolution | Auto | Any size the camera supports. Changing it restarts the camera. |
-| Frame rate | 15 fps | Capture rate; available rates come from the camera. It also caps the camera pipeline itself, which is the largest power saving in the app: see [Power and battery](#power-and-battery). |
+| Frame rate | 15 fps | Capture rate. Rates at or above the sensor's slowest come from the camera and cap the pipeline itself, which is the largest power saving in the app (see [Power and battery](#power-and-battery)). The slow rates — 1, 2, 3, 5, 10 — are for when a few high-quality frames matter more than motion: at 3 fps the sensor still runs at its own nearest rate and surplus frames are dropped in software, so power is unchanged, but the bandwidth and encoder load fall with the frame count, which is what makes very large resolutions practical. |
 | JPEG quality | 80 | 10–100. Higher quality gives larger frames and more network traffic. |
 | Camera zoom | 1× | Digital zoom, up to the camera's maximum. This is the camera's own zoom, which the recording shares; zooming the live picture with the wheel belongs to the viewer and changes nothing here. |
 | Streaming scale | 50% | 25 / 50 / 75 / 100. Only the viewer's stream is downscaled, and only while somebody is watching. Recordings and motion analysis always use the full camera frame. Lower values reduce the phone's encoding and network load. |
@@ -170,7 +170,14 @@ These take effect when **Apply service settings** is pressed.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Cap, percent of free space | 10 | Recordings may use this percentage of the volume's free space. Oldest videos are deleted first; a running recording stops if it cannot stay under the cap. |
-| Recording bitrate, Mbit/s | auto (0) | The recording encoder's target rate; 0 leaves it automatic, scaling with the resolution at about a sixth of a bit per pixel per frame — 5.2 Mbit/s at 1080p 15 fps. A set rate is used as given, 0.1–50, in constant-bitrate mode so the file size follows the setting closely; encoders that cannot run CBR fall back to a looser VBR that treats the target as a hint. A change applies to recordings started afterwards, not to one that is running. |
+| Recording bitrate, Mbit/s | auto (0) | The recording encoder's target rate; 0 leaves it automatic, scaling with the resolution and the frame rate at about a sixth of a bit per pixel per frame — 5.2 Mbit/s at 1080p 15 fps. Keyframes follow the frame rate (about one in fifteen frames), so a slow recording spends its budget on the picture rather than on headers. A set rate is used as given, 0.1–100, in constant-bitrate mode: it is spent per second of video, so the file size follows the duration and a higher frame rate shares the same budget across more frames — the auto rate is what keeps quality per frame even as the frame rate changes. Encoders that cannot run CBR fall back to a looser VBR that treats the target as a hint. A change applies to recordings started afterwards, not to one that is running. |
+
+Above the seek strip the player shows what the file really is: its resolution,
+and the frame rate read from the file itself — samples over track seconds —
+which is the rate the encoder actually delivered. A recording made at a rate
+the encoder could not sustain (a 12 MP picture is converted for the encoder
+in software, at roughly three frames a second) shows the smaller rate, not
+the one configured.
 
 **Record** starts a file and **Stop** finishes it. The recorded file includes
 the previous 10 seconds (or whatever the pre-roll setting is) because the phone
@@ -400,7 +407,9 @@ Two elsewhere-unrelated settings also matter:
   to run flat out at 1080p this phone produced about 28 fps and the app threw
   half of them away. In poor light the tightest range can deliver slightly less
   than requested (12–14 fps for 15) because auto-exposure trades frames for
-  brightness.
+  brightness. That holds only down to the sensor's slowest range (15 fps on
+  this phone): a slower setting keeps the sensor at 15 and drops the surplus
+  in software, so it saves bandwidth but no power.
 * Recordings are encoded at about 0.17 bits per pixel per frame — roughly
   5.2 Mbit/s at 1080p15 — rather than the quarter-bit setting used before,
   which bought quality the scene does not need and filled both the card and

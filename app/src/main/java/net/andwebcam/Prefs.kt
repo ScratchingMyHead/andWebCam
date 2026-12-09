@@ -355,7 +355,7 @@ object Prefs {
      */
     var recordingBitrate: Int
         get() = sp.getInt(KEY_RECORDING_BITRATE, 0)
-        set(v) = edit { putInt(KEY_RECORDING_BITRATE, if (v <= 0) 0 else v.coerceIn(100_000, 50_000_000)) }
+        set(v) = edit { putInt(KEY_RECORDING_BITRATE, if (v <= 0) 0 else v.coerceIn(100_000, 100_000_000)) }
 
     /**
      * Motion activation. Enabled survives service restarts and reboots: the

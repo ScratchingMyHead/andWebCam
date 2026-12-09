@@ -152,8 +152,9 @@ object WebUi {
  .recplayer button.on { background:#2c6ea8 }
  .recplayer button.on:hover { background:#357cb9 }
  .rptransport { position:absolute; bottom:0; left:0; right:0; z-index:2; display:flex; align-items:center; gap:9px; padding:10px 8px 8px; background:linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.75)) }
- .recplayer .rpbar, .recplayer .rptransport { transition:opacity .25s }
- .recplayer.rpidle .rpbar, .recplayer.rpidle .rptransport { opacity:0; pointer-events:none }
+ .rpinfo { position:absolute; bottom:54px; left:0; right:0; z-index:2; text-align:center; font-size:12px; color:rgba(255,255,255,.78); text-shadow:0 1px 2px rgba(0,0,0,.9); pointer-events:none }
+ .recplayer .rpbar, .recplayer .rptransport, .recplayer .rpinfo { transition:opacity .25s }
+ .recplayer.rpidle .rpbar, .recplayer.rpidle .rptransport, .recplayer.rpidle .rpinfo { opacity:0; pointer-events:none }
  .recplayer.rpidle { cursor:none }
  .rptrack { position:relative; flex:1; height:15px; cursor:pointer; touch-action:none }
  .rptrack::before { content:''; position:absolute; left:0; right:0; top:6px; height:3px; border-radius:2px; background:#3a3a3a }
@@ -228,6 +229,7 @@ object WebUi {
           </div>
         </div>
         <div id="rpNote" class="rpnote hidden"></div>
+        <div id="rpInfo" class="rpinfo hidden"></div>
         <div class="rptransport">
           <button id="rpPlay" title="Play or pause" aria-label="Play or pause"></button>
           <div id="rpTrack" class="rptrack" title="Seek">
@@ -495,7 +497,7 @@ object WebUi {
       <p class="hint" id="recSpace">Free - · cap - · used -</p>
       <div class="row">
         <label>Recording bitrate, Mbit/s (0 = auto)</label>
-        <input id="s_bit" type="number" min="0" max="50" step="0.1" value="0">
+        <input id="s_bit" type="number" min="0" max="100" step="0.1" value="0">
       </div>
 
       <h2>Videos</h2>
@@ -1672,8 +1674,11 @@ var recListKey = '';
 var motionDbgKey = -1;
 var motionSince = 0;
 var recPlaying = null;
-// Pre-roll per recording, from /api/record/list, and the one playing now.
+// Pre-roll and average frame rate per recording, from /api/record/list, and
+// the one playing now. The rate is the file's own - samples over seconds -
+// so it shows what the encoder actually delivered, not what was configured.
 var recPreRolls = {};
+var recFps = {};
 var recPreRoll = 0;
 // Changes to the cap and the bitrate are still on their way to the phone
 // while these hold, and the poll must not overwrite the fields meanwhile.
@@ -1805,6 +1810,7 @@ function recStopPlayer() {
   rpChrome(true);
   recPlaying = null;
   recPreRoll = 0;
+  el('rpInfo').classList.add('hidden');
   updatePlayButtons();
 }
 // Keep each row's icon and highlight in step with what is playing in the
@@ -1927,6 +1933,18 @@ function rpUpdate() {
   el('recMotion').classList.toggle('hidden', !on);
   mark.classList.toggle('hidden', !on);
   if (on) { mark.style.left = (recPreRoll / dur * 100) + '%'; }
+  // The video element knows the real size; the rate comes from the file's
+  // own metadata, so a recording made at a rate the encoder could not
+  // sustain shows the rate it actually has. Events queued by closing the
+  // player still land here, so the closed state wins outright.
+  var info = el('rpInfo'), bits = [];
+  if (!el('recPlayerOverlay').classList.contains('hidden')) {
+    if (v.videoWidth) { bits.push(v.videoWidth + '\u00d7' + v.videoHeight); }
+    var fps = recPlaying ? recFps[recPlaying] : 0;
+    if (fps) { bits.push(fps + ' fps'); }
+  }
+  info.textContent = bits.join(' \u00b7 ');
+  info.classList.toggle('hidden', bits.length === 0);
 }
 function rpToggle() {
   var v = el('recPlay');
@@ -2259,9 +2277,14 @@ function recRefresh() {
         (d.cap ? ((d.used || 0) / d.cap * 100).toFixed(1) : '0.0') + '%)';
     var vids = d.videos || [];
     recPreRolls = {};
+    recFps = {};
     for (var r = 0; r < vids.length; r++) {
       if (vids[r].preRoll > 0) { recPreRolls[vids[r].name] = vids[r].preRoll; }
+      if (vids[r].fps > 0) { recFps[vids[r].name] = vids[r].fps; }
     }
+    // A rate that arrived after the player opened would otherwise wait for
+    // the next timeupdate, and a paused player has none coming.
+    if (recPlaying && !el('recPlayerOverlay').classList.contains('hidden')) { rpUpdate(); }
     var key = vids.map(function(v) { return v.name + ':' + v.size + ':' + (v.uploaded ? '1' : '0'); }).join('|');
     // The player lives in a modal now, so rebuilding never touches it. Only
     // rebuild when the list really changed, and keep the scroll position
@@ -3226,7 +3249,7 @@ function recBitSend(m) {
 }
 el('s_bit').addEventListener('input', function() {
   var m = parseFloat(this.value);
-  if (isNaN(m) || m < 0 || m > 50 || (m > 0 && m < 0.1)) { return; }
+  if (isNaN(m) || m < 0 || m > 100 || (m > 0 && m < 0.1)) { return; }
   // Claim the field at once: even a poll that is already in flight must not
   // put the previous value back while the send waits out the debounce.
   bitWant = m;
@@ -3236,12 +3259,12 @@ el('s_bit').addEventListener('input', function() {
 });
 el('s_bit').onchange = function() {
   var m = parseFloat(this.value);
-  if (isNaN(m) || m < 0 || m > 50 || (m > 0 && m < 0.1)) {
+  if (isNaN(m) || m < 0 || m > 100 || (m > 0 && m < 0.1)) {
     clearTimeout(bitTimer);
     bitTimer = 0;
     bitWant = null;
     this.value = bitServer || 0;
-    recMsg('The bitrate is 0 (automatic) or 0.1 to 50 Mbit/s');
+    recMsg('The bitrate is 0 (automatic) or 0.1 to 100 Mbit/s');
     return;
   }
   recBitSend(m);
