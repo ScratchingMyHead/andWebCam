@@ -143,6 +143,9 @@ object WebUi {
  .rpfit { position:absolute; inset:0; display:flex; align-items:center; justify-content:center }
  .rpvidwrap { position:relative; flex:0 0 auto; background:#000; overflow:hidden }
  .recplayer video { display:block; width:100%; height:100%; background:#000; object-fit:contain; transition:transform .16s ease-out }
+ .recplayer.zoomed #recVidWrap { cursor:grab; touch-action:none }
+ .recplayer.zoomed.panning #recVidWrap { cursor:grabbing }
+ .recplayer.panning video, .recplayer.zooming video { transition:none }
  .recplayer.cropping #recVidWrap { cursor:crosshair; touch-action:none }
  .cropbox { position:absolute; border:1.5px dashed #7cc4ff; background:rgba(124,196,255,.12); box-sizing:border-box; pointer-events:none }
  .rpnote { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); z-index:3; max-width:80%; padding:6px 11px; border-radius:6px; background:#20262c; color:#eee; font-size:12px; text-align:center; pointer-events:none }
@@ -159,7 +162,7 @@ object WebUi {
  .rptime { font-size:11px; color:#9ab; white-space:nowrap; font-variant-numeric:tabular-nums }
  #recList { max-height:320px; overflow-y:auto; border:1px solid #222; border-radius:6px; padding-right:2px }
  .vrow.playing { background:#2b2b2b; border-radius:6px }
- #recPlay { width:100%; margin:9px 0 0; background:#000 }
+ #recPlay { width:100%; height:100%; margin:0; background:#000 }
  .panel a { color:#7cc4ff }
  .foot { color:#556; font-size:11px; text-align:right; padding:6px 4px 0; font-family:monospace }
  .check { display:flex; align-items:center; gap:8px; font-size:13px; color:#bbb }
@@ -1968,10 +1971,12 @@ function rpChrome(show) {
 var rpView = null;
 var rpCropping = false;
 var rpDrag = null;
+var rpPan = null;
 var rpSuppressClick = false;
 
 function rpApplyZoom() {
   var v = el('recPlay');
+  el('recPlayerOverlay').classList.toggle('zoomed', !!rpView);
   if (!rpView) {
     v.style.transform = '';
     el('rpZoomReset').classList.add('hidden');
@@ -1983,6 +1988,76 @@ function rpApplyZoom() {
   v.style.transform = 'translate(' + ((0.5 - k * cx) * 100) + '%,' +
     ((0.5 - k * cy) * 100) + '%) scale(' + k + ')';
   el('rpZoomReset').classList.remove('hidden');
+}
+
+// Dragging the picture moves it with the finger, so the view moves the other
+// way. The limit is what is visible, not the drawn box: a box that is much
+// wider than it is tall also shows some ground above and below itself, and
+// that ground can be looked at. Either way no edge is dragged into view.
+function rpPanBy(dx, dy) {
+  if (!rpView) { return; }
+  var v = el('recPlay');
+  var w = v.clientWidth, h = v.clientHeight;
+  if (!w || !h) { return; }
+  var s = Math.max(rpView.w, rpView.h);
+  var k = 1 / s;
+  var cx = rpView.x + rpView.w / 2 - dx / (w * k);
+  var cy = rpView.y + rpView.h / 2 - dy / (h * k);
+  cx = Math.max(s / 2, Math.min(1 - s / 2, cx));
+  cy = Math.max(s / 2, Math.min(1 - s / 2, cy));
+  rpView.x = cx - rpView.w / 2;
+  rpView.y = cy - rpView.h / 2;
+  rpApplyZoom();
+}
+
+// The wheel zooms around the pointer: whatever is under it stays under it,
+// so a detail can be enlarged without hunting for it again afterwards. It
+// works from the whole frame in, so the wheel alone is enough with a mouse;
+// the crop button is what a touch screen has instead.
+var rpWheelTimer = 0;
+function rpWheelFlash() {
+  el('recPlayerOverlay').classList.add('zooming');
+  clearTimeout(rpWheelTimer);
+  rpWheelTimer = setTimeout(function() {
+    el('recPlayerOverlay').classList.remove('zooming');
+  }, 180);
+}
+function rpWheelZoom(e) {
+  if (rpCropping) { return; }
+  var r = el('recVidWrap').getBoundingClientRect();
+  if (!r.width || !r.height) { return; }
+  e.preventDefault();
+  rpChrome(true);
+  var cur = rpView || { x: 0, y: 0, w: 1, h: 1 };
+  var s = Math.max(cur.w, cur.h);
+  // Wheel up (a negative delta) is closer; one notch is about a sixth.
+  var ns = Math.max(0.02, Math.min(1, s * Math.exp(e.deltaY * 0.0015)));
+  if (ns >= 0.999) {
+    if (rpView) {
+      rpView = null;
+      rpWheelFlash();
+      rpApplyZoom();
+    }
+    return;
+  }
+  // The point under the pointer, as a fraction across the visible area.
+  var u = (e.clientX - r.left) / r.width;
+  var q = (e.clientY - r.top) / r.height;
+  var cx = cur.x + cur.w / 2, cy = cur.y + cur.h / 2;
+  var px = cx + (u - 0.5) * s, py = cy + (q - 0.5) * s;
+  cx = px - (u - 0.5) * ns;
+  cy = py - (q - 0.5) * ns;
+  cx = Math.max(ns / 2, Math.min(1 - ns / 2, cx));
+  cy = Math.max(ns / 2, Math.min(1 - ns / 2, cy));
+  var ratio = ns / s;
+  rpView = {
+    x: cx - cur.w * ratio / 2,
+    y: cy - cur.h * ratio / 2,
+    w: cur.w * ratio,
+    h: cur.h * ratio,
+  };
+  rpWheelFlash();
+  rpApplyZoom();
 }
 
 // A box drawn on an already zoomed picture means that part of what is on
@@ -2015,9 +2090,7 @@ function rpSetCropping(on) {
   rpDrag = null;
   el('recCropBox').classList.add('hidden');
   rpChrome(true);
-}
-
-function rpPoint(e) {
+}function rpPoint(e) {
   var r = el('recVidWrap').getBoundingClientRect();
   return {
     x: r.width ? Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) : 0,
@@ -2051,6 +2124,18 @@ function rpEndCrop() {
   rpChrome(true);
 }
 
+function rpEndPan() {
+  if (!rpPan) { return; }
+  var moved = rpPan.moved;
+  rpPan = null;
+  el('recPlayerOverlay').classList.remove('panning');
+  // A drag must not also be read as a click: that would pause the picture
+  // every time it was dragged. A press that did not move keeps its meaning.
+  if (!moved) { return; }
+  rpSuppressClick = true;
+  setTimeout(function() { rpSuppressClick = false; }, 400);
+}
+
 // ---- A picture of the frame -----------------------------------------------
 function rpOffset(t) {
   t = Math.max(0, Math.floor(t || 0));
@@ -2070,11 +2155,14 @@ function rpFrameCanvas() {
   var vw = v.videoWidth, vh = v.videoHeight;
   if (!vw || !vh) { return null; }
   var c = rpView || { x: 0, y: 0, w: 1, h: 1 };
-  var x = Math.max(0, Math.min(1, c.x)), y = Math.max(0, Math.min(1, c.y));
-  var w = Math.max(0.001, Math.min(1 - x, c.w));
-  var h = Math.max(0.001, Math.min(1 - y, c.h));
+  // What is on screen is the visible square around the box, not the box
+  // itself: a wide box also shows some ground above and below. Saving the
+  // square is what the player is actually showing.
+  var s = Math.max(c.w, c.h);
+  var x = Math.max(0, Math.min(1 - s, c.x + c.w / 2 - s / 2));
+  var y = Math.max(0, Math.min(1 - s, c.y + c.h / 2 - s / 2));
   var sx = Math.round(x * vw), sy = Math.round(y * vh);
-  var sw = Math.max(1, Math.round(w * vw)), sh = Math.max(1, Math.round(h * vh));
+  var sw = Math.max(1, Math.round(s * vw)), sh = Math.max(1, Math.round(s * vh));
   var cv = document.createElement('canvas');
   cv.width = sw;
   cv.height = sh;
@@ -2890,23 +2978,43 @@ el('recVidWrap').addEventListener('click', function() {
   rpToggle();
 });
 el('recVidWrap').addEventListener('pointerdown', function(e) {
-  if (!rpCropping) { return; }
-  e.preventDefault();
-  var p = rpPoint(e);
-  rpDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  if (rpCropping) {
+    e.preventDefault();
+    var p = rpPoint(e);
+    rpDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    try { el('recVidWrap').setPointerCapture(e.pointerId); } catch (err) {}
+    rpDrawBox();
+    rpChrome(true);
+    return;
+  }
+  // A zoomed picture can be dragged around. Nothing is prevented here, so a
+  // press that does not move still arrives as a click and plays or pauses.
+  if (!rpView) { return; }
+  rpPan = { x: e.clientX, y: e.clientY, moved: false };
   try { el('recVidWrap').setPointerCapture(e.pointerId); } catch (err) {}
-  rpDrawBox();
+  el('recPlayerOverlay').classList.add('panning');
   rpChrome(true);
 });
 el('recVidWrap').addEventListener('pointermove', function(e) {
-  if (!rpDrag) { return; }
-  var p = rpPoint(e);
-  rpDrag.x1 = p.x;
-  rpDrag.y1 = p.y;
-  rpDrawBox();
+  if (rpDrag) {
+    var p = rpPoint(e);
+    rpDrag.x1 = p.x;
+    rpDrag.y1 = p.y;
+    rpDrawBox();
+    return;
+  }
+  if (!rpPan) { return; }
+  var dx = e.clientX - rpPan.x, dy = e.clientY - rpPan.y;
+  // A few pixels of tremor are still a click, not a drag.
+  if (!rpPan.moved && Math.abs(dx) + Math.abs(dy) < 4) { return; }
+  rpPan.moved = true;
+  rpPan.x = e.clientX;
+  rpPan.y = e.clientY;
+  rpPanBy(dx, dy);
 });
-el('recVidWrap').addEventListener('pointerup', function() { rpEndCrop(); });
-el('recVidWrap').addEventListener('pointercancel', function() { rpEndCrop(); });
+el('recVidWrap').addEventListener('pointerup', function() { rpEndCrop(); rpEndPan(); });
+el('recVidWrap').addEventListener('pointercancel', function() { rpEndCrop(); rpEndPan(); });
+el('recVidWrap').addEventListener('wheel', rpWheelZoom, { passive: false });
 // The snapshot saves what the player is showing: the zoomed part of the
 // current frame, at the file's own resolution rather than the size of the
 // window. The canvas is filled in now, while the click still counts as a

@@ -199,14 +199,19 @@ with it.
 bar and drag a box over the picture, and the player fills itself with that
 box. The picture is never stretched, so the box's longer side fills the frame
 and its shorter side shows a little more than was drawn; drawing a second box
-zooms further in, and **Zoom out** goes straight back to the whole frame. The
-zoom belongs to the visit: it survives stepping to the next or previous
-recording, and is cleared when the player closes. Escape abandons a box that
-is being drawn before it leaves the player.
+zooms further in, and **Zoom out** goes straight back to the whole frame.
+With a mouse the wheel does the same job without drawing: it zooms in and out
+around the pointer, starting from the whole frame, and the crop button is what
+a touch screen has instead. While zoomed, dragging the picture pans it — the
+pointer becomes a hand — without ever pulling an edge into view, and a press
+that does not move still plays or pauses. The zoom belongs to the visit: it
+survives stepping to the next or previous recording, and is cleared when the
+player closes. Escape abandons a box that is being drawn before it leaves the
+player.
 
 **Snapshot** in the player's bar saves the frame on screen as a JPEG. It is
 taken from the file at its own resolution, not from the scaled-down picture
-in the window, and is cropped to the zoom when one is in use. The name says
+in the window, and is cropped to the area the player is showing. The name says
 which clip and where in it: `zone1-20261209-101112-at-0m05s.jpg`.
 
 ### Upload recordings
