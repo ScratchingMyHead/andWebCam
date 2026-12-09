@@ -141,8 +141,13 @@ object WebUi {
  .recplayer a:hover { background:#3d3d3d }
  .recplayer a svg { width:13px; height:13px; display:block; fill:currentColor }
  .rpfit { position:absolute; inset:0; display:flex; align-items:center; justify-content:center }
- .rpvidwrap { position:relative; flex:0 0 auto; background:#000 }
- .recplayer video { display:block; width:100%; height:100%; background:#000; object-fit:contain }
+ .rpvidwrap { position:relative; flex:0 0 auto; background:#000; overflow:hidden }
+ .recplayer video { display:block; width:100%; height:100%; background:#000; object-fit:contain; transition:transform .16s ease-out }
+ .recplayer.cropping #recVidWrap { cursor:crosshair; touch-action:none }
+ .cropbox { position:absolute; border:1.5px dashed #7cc4ff; background:rgba(124,196,255,.12); box-sizing:border-box; pointer-events:none }
+ .rpnote { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); z-index:3; max-width:80%; padding:6px 11px; border-radius:6px; background:#20262c; color:#eee; font-size:12px; text-align:center; pointer-events:none }
+ .recplayer button.on { background:#2c6ea8 }
+ .recplayer button.on:hover { background:#357cb9 }
  .rptransport { position:absolute; bottom:0; left:0; right:0; z-index:2; display:flex; align-items:center; gap:9px; padding:10px 8px 8px; background:linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.75)) }
  .recplayer .rpbar, .recplayer .rptransport { transition:opacity .25s }
  .recplayer.rpidle .rpbar, .recplayer.rpidle .rptransport { opacity:0; pointer-events:none }
@@ -207,14 +212,19 @@ object WebUi {
           <button id="recMotion" class="hidden" title="Jump to where the motion started" aria-label="Jump to the motion"></button>
           <span id="recPlayerName">Video</span>
           <span id="recPlayerRel" class="vrel hidden"></span>
+          <button id="rpSnap" title="Save this frame as a picture" aria-label="Save this frame"></button>
+          <button id="rpCrop" title="Draw a box to zoom into" aria-label="Zoom into a box"></button>
+          <button id="rpZoomReset" class="hidden" title="Show the whole frame" aria-label="Show the whole frame"></button>
           <a id="recPlayerDl" href="#" download title="Download" aria-label="Download"></a>
           <button id="recPlayerClose" class="paneClose" title="Close" aria-label="Close">&times;</button>
         </div>
         <div id="recFit" class="rpfit">
           <div id="recVidWrap" class="rpvidwrap">
             <video id="recPlay" playsinline></video>
+            <div id="recCropBox" class="cropbox hidden"></div>
           </div>
         </div>
+        <div id="rpNote" class="rpnote hidden"></div>
         <div class="rptransport">
           <button id="rpPlay" title="Play or pause" aria-label="Play or pause"></button>
           <div id="rpTrack" class="rptrack" title="Seek">
@@ -946,6 +956,10 @@ function updateStatusText(s) {
     st += ' <span class="rec">&#9679; ' + recFmtElapsed(Date.now() - s.recStart) + '</span>';
   }
   el('i_state').innerHTML = st;
+  // A tab says when a recording is running, so one left in the background is
+  // recognisable without coming back to the page. A title is plain text, so
+  // the only way to be red and bigger than the name is the emoji itself.
+  document.title = 'andWebCam' + (s.recording ? ' \uD83D\uDD34' : '');
 }
 
 function recFmtElapsed(ms) {
@@ -1681,6 +1695,11 @@ var ICON_PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8h
 var ICON_SOUND = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.4 2.2 4.8 5.2H2.4v5.6h2.4l3.6 3z"/><path d="M10.8 5.2a4 4 0 0 1 0 5.6l-1-1a2.6 2.6 0 0 0 0-3.6z"/></svg>';
 var ICON_MUTED = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.4 2.2 4.8 5.2H2.4v5.6h2.4l3.6 3z"/><path d="m10.4 5.8 3.6 4.4M14 5.8l-3.6 4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 var ICON_FULL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 2.8h3.8v1.5H4.3v2.3H2.8zM9.4 2.8h3.8v3.8h-1.5V4.3H9.4zM2.8 9.4h1.5v2.3h2.3v1.5H2.8zM11.7 9.4h1.5v3.8H9.4v-1.5h2.3z"/></svg>';
+// A camera, a crop's two corner strokes and a magnifier with a minus: the
+// player's picture tools, all drawn as strokes so they read at 13 px.
+var ICON_SNAP = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.9h3.1l1.2-2h3.2l1.2 2h3v8.4H2.2z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="9.1" r="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+var ICON_CROP = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.9 1.4v9.7h9.7M1.4 4.9h9.7v9.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+var ICON_ZOOMRESET = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.9" cy="6.9" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.3 10.3 14 14M4.6 6.9h4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 // The motion pane's triangle, so the jump reads as "the motion thing".
 var ICON_MOTION = '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="8 5 16 5 20 19 4 19"/></svg>';
 // The name carries what started the recording and when: "zone2-20261208-
@@ -1769,6 +1788,10 @@ function recStopPlayer() {
   try { v.pause(); } catch (e) {}
   if (document.fullscreenElement && document.exitFullscreen) { document.exitFullscreen().catch(function() {}); }
   v.removeAttribute('src');
+  // The zoom belongs to this visit, not to the recording list.
+  rpView = null;
+  rpApplyZoom();
+  rpSetCropping(false);
   el('recPlayerOverlay').classList.add('hidden');
   rpChrome(true);
   recPlaying = null;
@@ -1933,6 +1956,139 @@ function rpChrome(show) {
   el('recPlayerOverlay').classList.toggle('rpidle', !show);
   if (show && !el('recPlay').paused) {
     rpIdleTimer = setTimeout(function() { rpChrome(false); }, 2500);
+  }
+}
+
+// ---- Zooming into the picture ---------------------------------------------
+// A view is a rectangle in the video's own 0-1 coordinates, so it survives a
+// resize, a pane opening and full screen, which only change the picture's
+// size on screen. Null is the whole frame. Zooming never distorts the
+// picture: the box's longer side is made to fill it, so the shorter side
+// shows a little more than was drawn.
+var rpView = null;
+var rpCropping = false;
+var rpDrag = null;
+var rpSuppressClick = false;
+
+function rpApplyZoom() {
+  var v = el('recPlay');
+  if (!rpView) {
+    v.style.transform = '';
+    el('rpZoomReset').classList.add('hidden');
+    return;
+  }
+  var k = 1 / Math.max(rpView.w, rpView.h);
+  var cx = rpView.x + rpView.w / 2, cy = rpView.y + rpView.h / 2;
+  v.style.transformOrigin = '0 0';
+  v.style.transform = 'translate(' + ((0.5 - k * cx) * 100) + '%,' +
+    ((0.5 - k * cy) * 100) + '%) scale(' + k + ')';
+  el('rpZoomReset').classList.remove('hidden');
+}
+
+// A box drawn on an already zoomed picture means that part of what is on
+// screen, not of the whole frame, so it is composed with the view in force.
+function rpZoomTo(r) {
+  var cur = rpView || { x: 0, y: 0, w: 1, h: 1 };
+  rpView = {
+    x: cur.x + r.x * cur.w,
+    y: cur.y + r.y * cur.h,
+    w: r.w * cur.w,
+    h: r.h * cur.h,
+  };
+  rpApplyZoom();
+}
+
+// Back to the whole frame in one press: the button exists to undo a zoom,
+// and stepping out of a deep one a box at a time is a chore.
+function rpZoomReset() {
+  if (!rpView) { return; }
+  rpView = null;
+  rpApplyZoom();
+  rpChrome(true);
+}
+
+function rpSetCropping(on) {
+  rpCropping = !!on;
+  el('recPlayerOverlay').classList.toggle('cropping', rpCropping);
+  el('rpCrop').classList.toggle('on', rpCropping);
+  el('rpCrop').title = rpCropping ? 'Drag a box on the picture' : 'Draw a box to zoom into';
+  rpDrag = null;
+  el('recCropBox').classList.add('hidden');
+  rpChrome(true);
+}
+
+function rpPoint(e) {
+  var r = el('recVidWrap').getBoundingClientRect();
+  return {
+    x: r.width ? Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) : 0,
+    y: r.height ? Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) : 0,
+  };
+}
+function rpDrawBox() {
+  if (!rpDrag) { return; }
+  var b = el('recCropBox');
+  b.style.left = (Math.min(rpDrag.x0, rpDrag.x1) * 100) + '%';
+  b.style.top = (Math.min(rpDrag.y0, rpDrag.y1) * 100) + '%';
+  b.style.width = (Math.abs(rpDrag.x1 - rpDrag.x0) * 100) + '%';
+  b.style.height = (Math.abs(rpDrag.y1 - rpDrag.y0) * 100) + '%';
+  b.classList.remove('hidden');
+}
+function rpEndCrop() {
+  if (!rpDrag) { return; }
+  var d = rpDrag;
+  rpDrag = null;
+  rpSetCropping(false);
+  // A pointerup also produces a click; the picture must not pause because a
+  // box was drawn over it. A drag that never becomes a click (a cancelled
+  // pointer) must not swallow the next one either, so the flag expires.
+  rpSuppressClick = true;
+  setTimeout(function() { rpSuppressClick = false; }, 400);
+  var x = Math.min(d.x0, d.x1), y = Math.min(d.y0, d.y1);
+  var w = Math.abs(d.x1 - d.x0), h = Math.abs(d.y1 - d.y0);
+  // A tap, or something too small to aim at, only leaves the mode.
+  if (w < 0.03 || h < 0.03) { return; }
+  rpZoomTo({ x: x, y: y, w: w, h: h });
+  rpChrome(true);
+}
+
+// ---- A picture of the frame -----------------------------------------------
+function rpOffset(t) {
+  t = Math.max(0, Math.floor(t || 0));
+  var h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+  return (h ? h + 'h' : '') + m + 'm' + (s < 10 ? '0' : '') + s + 's';
+}
+function rpFrameName() {
+  var base = (recPlaying || 'frame').replace(/\.mp4$/i, '');
+  return base + '-at-' + rpOffset(el('recPlay').currentTime) + '.jpg';
+}
+// The frame as the player is showing it: the zoomed area only, taken from the
+// file itself at its own resolution rather than from the scaled-down copy on
+// screen. The canvas is filled in during the click, before the picture can
+// move on to another frame.
+function rpFrameCanvas() {
+  var v = el('recPlay');
+  var vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) { return null; }
+  var c = rpView || { x: 0, y: 0, w: 1, h: 1 };
+  var x = Math.max(0, Math.min(1, c.x)), y = Math.max(0, Math.min(1, c.y));
+  var w = Math.max(0.001, Math.min(1 - x, c.w));
+  var h = Math.max(0.001, Math.min(1 - y, c.h));
+  var sx = Math.round(x * vw), sy = Math.round(y * vh);
+  var sw = Math.max(1, Math.round(w * vw)), sh = Math.max(1, Math.round(h * vh));
+  var cv = document.createElement('canvas');
+  cv.width = sw;
+  cv.height = sh;
+  cv.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, sw, sh);
+  return cv;
+}
+var rpNoteTimer = 0;
+function rpNote(text) {
+  clearTimeout(rpNoteTimer);
+  var n = el('rpNote');
+  n.textContent = text || '';
+  n.classList.toggle('hidden', !text);
+  if (text) {
+    rpNoteTimer = setTimeout(function() { n.classList.add('hidden'); }, 4000);
   }
 }
 function recRefresh() {
@@ -2718,11 +2874,77 @@ el('recMotion').onclick = function() {
 el('rpPlay').innerHTML = ICON_PLAY;
 el('rpMute').innerHTML = ICON_SOUND;
 el('rpFull').innerHTML = ICON_FULL;
+el('rpSnap').innerHTML = ICON_SNAP;
+el('rpCrop').innerHTML = ICON_CROP;
+el('rpZoomReset').innerHTML = ICON_ZOOMRESET;
 el('rpPlay').onclick = rpToggle;
+el('rpCrop').onclick = function() { rpSetCropping(!rpCropping); };
+el('rpZoomReset').onclick = rpZoomReset;
 // A click on the picture pauses or plays, the way every other player does.
 // The wrap hugs the picture, so its clicks are all picture clicks; the
 // strip's own clicks stop before here, so seeking never toggles by accident.
-el('recVidWrap').addEventListener('click', rpToggle);
+// While a box is being drawn the click that ends the drag is not a pause.
+el('recVidWrap').addEventListener('click', function() {
+  if (rpSuppressClick) { rpSuppressClick = false; return; }
+  if (rpCropping) { return; }
+  rpToggle();
+});
+el('recVidWrap').addEventListener('pointerdown', function(e) {
+  if (!rpCropping) { return; }
+  e.preventDefault();
+  var p = rpPoint(e);
+  rpDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  try { el('recVidWrap').setPointerCapture(e.pointerId); } catch (err) {}
+  rpDrawBox();
+  rpChrome(true);
+});
+el('recVidWrap').addEventListener('pointermove', function(e) {
+  if (!rpDrag) { return; }
+  var p = rpPoint(e);
+  rpDrag.x1 = p.x;
+  rpDrag.y1 = p.y;
+  rpDrawBox();
+});
+el('recVidWrap').addEventListener('pointerup', function() { rpEndCrop(); });
+el('recVidWrap').addEventListener('pointercancel', function() { rpEndCrop(); });
+// The snapshot saves what the player is showing: the zoomed part of the
+// current frame, at the file's own resolution rather than the size of the
+// window. The canvas is filled in now, while the click still counts as a
+// gesture and the picture is still on the frame the user chose.
+el('rpSnap').onclick = function() {
+  var btn = el('rpSnap');
+  if (btn.disabled) { return; }
+  var cv = rpFrameCanvas();
+  if (!cv) { rpNote('The picture has not started yet.'); return; }
+  var name = rpFrameName();
+  var save = null;
+  if (window.showSaveFilePicker) {
+    try {
+      save = window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'JPEG image', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } }]
+      });
+    } catch (e) { save = null; }
+  }
+  btn.disabled = true;
+  var done = function() { btn.disabled = false; };
+  var wrote = function() { rpNote('Saved ' + name); done(); };
+  var write = function(blob) {
+    if (!blob) { rpNote('The picture could not be encoded.'); done(); return; }
+    if (!save) { downloadBlob(blob, name); wrote(); return; }
+    save.then(function(h) {
+      return h.createWritable().then(function(w) {
+        return w.write(blob).then(function() { return w.close(); });
+      });
+    }).then(wrote).catch(function(e) {
+      // Cancelling the dialog is not a failure, and no picture was saved.
+      if (e && (e.name === 'AbortError' || e.name === 'NotAllowedError')) { done(); return; }
+      downloadBlob(blob, name);
+      wrote();
+    });
+  };
+  cv.toBlob(write, 'image/jpeg', 0.95);
+};
 el('rpMute').onclick = function() { el('recPlay').muted = !el('recPlay').muted; };
 el('rpFull').onclick = function() {
   if (document.fullscreenElement) { document.exitFullscreen().catch(function() {}); }
@@ -2762,13 +2984,20 @@ el('recPlay').addEventListener('error', function() { recPlaying = null; });
 // their buttons would close the player the moment their own handler ran.
 el('recPlayerOverlay').addEventListener('click', function(e) {
   if (e.target.closest('#recVidWrap') || e.target.closest('.rpbar') || e.target.closest('.rptransport')) { return; }
+  // While a box is being chosen, a click outside the picture is how it is
+  // abandoned - closing the player as well would be two steps at once.
+  if (rpCropping) { rpSetCropping(false); return; }
   recStopPlayer();
 });
 document.addEventListener('keydown', function(e) {
   if (el('recPlayerOverlay').classList.contains('hidden')) { return; }
   // Escape in full screen is the browser's way out; only leave the player
-  // when the second press arrives on a normal page.
-  if (e.key === 'Escape' && !document.fullscreenElement) { recStopPlayer(); }
+  // when the second press arrives on a normal page. A box being drawn is
+  // abandoned first, so one press does not throw the player away too.
+  if (e.key === 'Escape' && !document.fullscreenElement) {
+    if (rpCropping) { rpSetCropping(false); return; }
+    recStopPlayer();
+  }
   else if (e.key === ' ') { e.preventDefault(); rpToggle(); }
   else if (e.key === 'ArrowLeft') { el('recPlay').currentTime = Math.max(0, el('recPlay').currentTime - 5); }
   else if (e.key === 'ArrowRight') {

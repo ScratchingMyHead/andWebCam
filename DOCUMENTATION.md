@@ -49,6 +49,11 @@ The page header shows four cells.
   the phone does not report one).
 - **Viewers** — how many connections are watching the stream.
 
+While a recording runs, a red dot (🔴) follows the name in the browser tab's
+title, so a tab left in the background shows that the phone is still
+recording. A title is plain text: the dot is an emoji, which is as large and
+as red as a tab can be made.
+
 ## Settings reference
 
 ### Camera
@@ -189,6 +194,20 @@ not move it. Recordings started by hand have no trigger and no tick. The
 browser's own player controls are not used, because their seek bar does not
 span the video's width and a marker over the picture could never be lined up
 with it.
+
+**Zoom** is drawn rather than scrolled: press the crop button in the player's
+bar and drag a box over the picture, and the player fills itself with that
+box. The picture is never stretched, so the box's longer side fills the frame
+and its shorter side shows a little more than was drawn; drawing a second box
+zooms further in, and **Zoom out** goes straight back to the whole frame. The
+zoom belongs to the visit: it survives stepping to the next or previous
+recording, and is cleared when the player closes. Escape abandons a box that
+is being drawn before it leaves the player.
+
+**Snapshot** in the player's bar saves the frame on screen as a JPEG. It is
+taken from the file at its own resolution, not from the scaled-down picture
+in the window, and is cropped to the zoom when one is in use. The name says
+which clip and where in it: `zone1-20261209-101112-at-0m05s.jpg`.
 
 ### Upload recordings
 
