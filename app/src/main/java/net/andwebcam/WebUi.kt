@@ -269,7 +269,7 @@ object WebUi {
         <input id="s_q" type="range" min="10" max="100" step="5">
       </div>
       <div class="row">
-        <label>Zoom: <span id="v_zoom"></span>x</label>
+        <label>Camera zoom: <span id="v_zoom"></span>x</label>
         <input id="s_zoom" type="range" min="1" max="4" step="0.1">
       </div>
       <div class="row">
@@ -810,6 +810,9 @@ soundIcon();
 // Anything larger than the viewing area can be dragged to pan around it.
 var scaleMode = 'fit';
 var panX = 0, panY = 0;
+// Browser-side zoom on top of the chosen fit. It changes only what this
+// browser shows; the phone's own digital zoom is a camera setting.
+var zoom = 1;
 var drag = null;
 function scalePref(v) {
   try {
@@ -821,12 +824,14 @@ function scalePref(v) {
 function panLimits() {
   var img = el('vid'), box = el('video');
   return {
-    x: Math.max(0, (img.offsetWidth - box.clientWidth) / 2),
-    y: Math.max(0, (img.offsetHeight - box.clientHeight) / 2)
+    x: Math.max(0, (img.offsetWidth * zoom - box.clientWidth) / 2),
+    y: Math.max(0, (img.offsetHeight * zoom - box.clientHeight) / 2)
   };
 }
 function applyPan() {
-  el('vid').style.transform = (panX || panY) ? 'translate(' + panX + 'px,' + panY + 'px)' : '';
+  var t = zoom > 1 ? 'scale(' + zoom + ')' : '';
+  if (panX || panY) { t = 'translate(' + panX + 'px,' + panY + 'px) ' + t; }
+  el('vid').style.transform = t;
   placeZones();
 }
 function updatePan() {
@@ -848,6 +853,7 @@ function applyScale() {
   }
   panX = 0;
   panY = 0;
+  zoom = 1;
   updatePan();
 }
 var scaleBtns = document.querySelectorAll('#scales button');
@@ -883,29 +889,29 @@ function endDrag() {
 }
 el('video').addEventListener('pointerup', endDrag);
 el('video').addEventListener('pointercancel', endDrag);
-// The scroll wheel pans the picture while there is something to pan to; at an
-// edge it lets the page scroll again.
+// The scroll wheel zooms the picture around the pointer, from the whole frame
+// in; dragging is still how the enlarged part is moved around. Every wheel
+// event over the picture is swallowed, zooming or not: once the whole frame
+// is back there is nothing to scroll to, and the page under it must not
+// start moving. Inside the recording player the wheel belongs to the player.
 el('video').addEventListener('wheel', function(e) {
-  var l = panLimits();
-  var unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? el('video').clientHeight : 1);
+  if (!el('recPlayerOverlay').classList.contains('hidden') ||
+      !el('stopped').classList.contains('hidden')) { return; }
+  e.preventDefault();
+  var box = el('video');
+  var unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? box.clientHeight : 1);
   var dy = e.deltaY * unit;
-  var dx = e.deltaX * unit;
-  var moved = false;
-  if (l.y > 1) {
-    var ny = Math.max(-l.y, Math.min(l.y, panY - dy));
-    if (ny !== panY) { panY = ny; moved = true; }
-  } else if (l.x > 1 && dy) {
-    var nx = Math.max(-l.x, Math.min(l.x, panX - dy));
-    if (nx !== panX) { panX = nx; moved = true; }
-  }
-  if (l.x > 1 && dx) {
-    var mx = Math.max(-l.x, Math.min(l.x, panX - dx));
-    if (mx !== panX) { panX = mx; moved = true; }
-  }
-  if (moved) {
-    e.preventDefault();
-    applyPan();
-  }
+  if (!dy) { return; }
+  var z = Math.max(1, Math.min(12, zoom * Math.exp(-dy * 0.0015)));
+  if (z === zoom) { return; }
+  var r = box.getBoundingClientRect();
+  var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  // Keep the point under the pointer where it is: the image moves by the
+  // difference the scale change would otherwise make to it.
+  panX += (zoom - z) * (e.clientX - cx - panX) / zoom;
+  panY += (zoom - z) * (e.clientY - cy - panY) / zoom;
+  zoom = z;
+  updatePan();
 }, { passive: false });
 el('vid').addEventListener('load', function() { updatePan(); drawZones(); });
 window.addEventListener('resize', function() { updatePan(); drawZones(); });

@@ -37,6 +37,18 @@ microphone. The microphone is needed for live sound and for sound in
 recordings; both are off by default, but Android shows its microphone
 indicator whenever the mic is actually open.
 
+## The live picture
+
+Above the picture, **Fit** shows the whole frame, **W** and **H** fit it to the
+width or the height, and **1:1** shows one camera pixel per screen pixel.
+Anything larger than its space can be dragged to look around. The scroll
+wheel zooms in and out around the pointer, starting from the whole frame;
+over the picture it never scrolls the page — once the whole frame is back,
+the wheel simply does nothing. This zoom belongs to the browser, not the
+camera: it changes nothing on the phone, applies only to this viewer, and
+resets when a different fit is chosen. Zones and motion boxes are drawn over
+the picture as it is currently shown.
+
 ## Status bar
 
 The page header shows four cells.
@@ -66,7 +78,7 @@ Most camera settings apply as soon as they are changed.
 | Resolution | Auto | Any size the camera supports. Changing it restarts the camera. |
 | Frame rate | 15 fps | Capture rate; available rates come from the camera. It also caps the camera pipeline itself, which is the largest power saving in the app: see [Power and battery](#power-and-battery). |
 | JPEG quality | 80 | 10–100. Higher quality gives larger frames and more network traffic. |
-| Zoom | 1× | Digital zoom, up to the camera's maximum. |
+| Camera zoom | 1× | Digital zoom, up to the camera's maximum. This is the camera's own zoom, which the recording shares; zooming the live picture with the wheel belongs to the viewer and changes nothing here. |
 | Streaming scale | 50% | 25 / 50 / 75 / 100. Only the viewer's stream is downscaled, and only while somebody is watching. Recordings and motion analysis always use the full camera frame. Lower values reduce the phone's encoding and network load. |
 | Orientation | Landscape | Landscape, Portrait, Landscape 180 or Portrait 270. Applied as EXIF rotation, so browsers and ffmpeg need no transcoding. |
 | Torch / LED | Off | Turns the camera flash on where it is available. |
