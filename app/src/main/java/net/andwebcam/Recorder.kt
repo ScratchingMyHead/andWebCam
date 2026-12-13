@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -363,6 +364,58 @@ class Recorder(private val ctx: Context, private val audio: AudioHub) {
         val d = Saf.findDoc(cr, t, t, VIDEOS_DIR) ?: return null
         val c = Saf.listChildren(cr, t, d).firstOrNull { it.name == name } ?: return null
         return File(c.name, c.size) { cr.openInputStream(c.doc) }
+    }
+
+    /**
+     * One frame of a finished recording as a JPEG, decoded on the phone, so a
+     * single picture - the frame that triggered a motion recording, say - can
+     * be inspected without downloading the whole file. [frame] is a zero-based
+     * sample number and [timeUs] a microsecond position; the frame wins, and
+     * the clip's own rate converts it to seconds. Both are clamped into the
+     * clip. The answer carries the sample the picture really came from, so a
+     * request for second 12 of a 4.8 fps clip says which sample that was.
+     */
+    fun videoFrame(name: String, timeUs: Long?, frame: Int?): Pair<ByteArray, Int>? {
+        if (!isVideoName(name)) return null
+        val t = Saf.tree ?: return null
+        val d = Saf.findDoc(cr, t, t, VIDEOS_DIR) ?: return null
+        val c = Saf.listChildren(cr, t, d).firstOrNull { it.name == name } ?: return null
+        val fps = fpsOf(t, d, c)
+        val at = if (frame != null && frame >= 0) {
+            if (fps <= 0) return null
+            frame / fps
+        } else if (timeUs != null && timeUs > 0) {
+            timeUs / 1_000_000.0
+        } else return null
+        val r = MediaMetadataRetriever()
+        return try {
+            // The file descriptor lets the extractor seek; reading from a
+            // stream would have to buffer the whole file, and a 250 MB clip is
+            // nobody's idea of a single picture.
+            val pfd = cr.openFileDescriptor(c.doc, "r")
+            if (pfd == null) null else {
+                pfd.use { r.setDataSource(it.fileDescriptor, 0, it.statSize) }
+                val bmp = r.getFrameAtTime(
+                    (at * 1_000_000).toLong().coerceAtLeast(0),
+                    MediaMetadataRetriever.OPTION_CLOSEST,
+                )
+                if (bmp == null) null else {
+                    val out = java.io.ByteArrayOutputStream(1 shl 20)
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    bmp.recycle()
+                    // The nearest sample, by the clip's own rate: what
+                    // OPTION_CLOSEST landed on, within the rounding of a
+                    // parsed average.
+                    val sample = if (fps > 0) Math.round(at * fps).toInt() else 0
+                    out.toByteArray() to sample
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not decode a frame of $name: ${e.message}")
+            null
+        } finally {
+            try { r.release() } catch (_: Exception) {}
+        }
     }
 
     // ---- worker ------------------------------------------------------------

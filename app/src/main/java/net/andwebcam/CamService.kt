@@ -1263,6 +1263,9 @@ class CamService : Service(), HttpServer.Host {
 
     override fun videoFile(name: String): Recorder.File? = recorder.videoFile(name)
 
+    override fun videoFrame(name: String, timeUs: Long?, frame: Int?) =
+        recorder.videoFrame(name, timeUs, frame)
+
     /**
      * The phone's "Restart service" button, from the web: a fresh pass
      * through the startup, which re-registers the foreground service and

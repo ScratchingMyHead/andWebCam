@@ -131,6 +131,10 @@ class HttpServer(
 
         /** A finished video for playback, or null when there is none. */
         fun videoFile(name: String): Recorder.File?
+
+        /** One frame of a finished video as a JPEG, with the sample it came
+         *  from, or null when there is no such video. */
+        fun videoFrame(name: String, timeUs: Long?, frame: Int?): Pair<ByteArray, Int>?
     }
 
     private enum class Role { ADMIN, ANON, NONE }
@@ -676,6 +680,35 @@ class HttpServer(
                     val file = host.videoFile(java.net.URLDecoder.decode(name, "UTF-8"))
                     if (file == null) respond(output, 404, "text/plain", "no such video".toByteArray())
                     else serveVideoFile(output, file, headers)
+                }
+            }
+
+            // One frame of a finished recording as a JPEG, decoded on the
+            // phone: the frame that triggered a motion recording, for
+            // analysis, without downloading the whole file.
+            method == "GET" && path == "/video/frame" -> {
+                if (role == Role.NONE) unauthorized(output) else {
+                    val name = queryParam(query, "name")?.takeIf { it.isNotBlank() }
+                        ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                    val at = queryParam(query, "at")?.toDoubleOrNull()
+                    val frame = queryParam(query, "frame")?.toIntOrNull()
+                    if (name == null || (at == null && frame == null) ||
+                        (at != null && (at <= 0 || at > 36_000)) ||
+                        (frame != null && frame < 0)) {
+                        respond(output, 400, "text/plain",
+                            "use ?name=FILE with ?at=SECONDS or ?frame=INDEX".toByteArray())
+                    } else {
+                        val got = host.videoFrame(name, at?.let { (it * 1_000_000).toLong() }, frame)
+                        if (got == null) respond(output, 404, "text/plain", "no such frame".toByteArray())
+                        else respond(
+                            output, 200, "image/jpeg", got.first,
+                            listOf(
+                                "Cache-Control: no-store",
+                                "X-Frame-Sample: ${got.second}",
+                                "Content-Disposition: inline; filename=\"${name.substringBeforeLast('.')}-s${got.second}.jpg\"",
+                            ),
+                        )
+                    }
                 }
             }
 

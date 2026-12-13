@@ -505,6 +505,7 @@ access enabled or with viewer credentials.
 | `POST /api/record/cap` | Recording cap (`percent`). |
 | `POST /api/record/delete`, `POST /api/record/delete-all` | Delete recordings (`name`). |
 | `GET /video/file?name=FILE` | Download a recording; supports byte ranges. |
+| `GET /video/frame?name=FILE&at=SECONDS` | One frame of a recording as a JPEG, decoded on the phone. `?frame=N` (zero-based sample) is the alternative to `at`; the response's `X-Frame-Sample` says which sample came back. |
 | `POST /api/motion/set` | Arm or disarm motion (`enabled`). |
 | `GET /api/motion/list?since=MS` | Zones, live boxes and events since a millisecond timestamp. Also refreshes the motion pane's camera lease. |
 | `POST /api/motion/zones` | Replace the zone specification as plain text. |
@@ -512,6 +513,21 @@ access enabled or with viewer credentials.
 | `POST /api/motion/level`, `POST /api/motion/grid` | Sensitivity (`level`) and grid count (`grid`). |
 | `POST /api/motion/detector` | Detector (`detector`) and lighting gate (`lightGate`). |
 | `POST /api/motion/preview` | Hold or release a camera preview lease (`on`). |
+
+A single frame for analysis — the one that triggered a motion recording, say —
+comes straight from the phone without downloading the clip:
+
+```
+curl -sk -u admin:PASSWORD "https://andwebcam.local:8443/video/frame?name=zone1-20261213-101112.mp4&at=12" -o frame.jpg
+```
+
+`at` is seconds from the file's start, `frame=N` the zero-based sample number,
+and the clip's own frame rate — in `/api/record/list`, next to each recording's
+pre-roll seconds — converts between them. A motion recording's trigger sits at
+its pre-roll seconds: the clip's own figure is the `preRoll` in `/api/record/list`,
+and the current setting is `preRoll` in `/api/status`, so the frame to check is
+about `preRoll × fps`, plus a second or two for the trigger's own confirmation
+delay.
 
 ## Consuming the stream on a computer
 
